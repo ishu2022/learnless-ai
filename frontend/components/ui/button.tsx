@@ -10,6 +10,7 @@ const buttonVariants = cva(
       variant: {
         primary: "bg-primary text-primary-foreground hover:bg-primary/90",
         outline: "border border-border hover:bg-muted",
+        destructive: "bg-destructive text-white hover:bg-destructive/90",
       },
     },
     defaultVariants: { variant: "primary" },

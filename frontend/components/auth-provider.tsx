@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -33,6 +34,9 @@ interface AuthContextValue {
   login: (payload: LoginPayload) => Promise<void>;
   register: (payload: RegisterPayload) => Promise<void>;
   logout: () => Promise<void>;
+  // Runs a request with the current access token. If the server answers 401
+  // (token expired), it gets a new access token ONCE and retries the request ONCE.
+  authedCall: <T>(call: (accessToken: string) => Promise<T>) => Promise<T>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -41,6 +45,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [status, setStatus] = useState<AuthStatus>("loading");
+
+  // The ref always holds the newest access token, so a retry never uses a stale one.
+  const accessTokenRef = useRef<string | null>(null);
+  // While a refresh is running, everyone who needs one waits for this same request.
+  const refreshInFlight = useRef<Promise<string> | null>(null);
+
+  const storeAccessToken = useCallback((token: string | null) => {
+    accessTokenRef.current = token;
+    setAccessToken(token);
+  }, []);
+
+  // Forget the session in this browser (does not contact the server).
+  const endSession = useCallback(() => {
+    clearStoredRefreshToken();
+    setUser(null);
+    storeAccessToken(null);
+    setStatus("unauthenticated");
+  }, [storeAccessToken]);
 
   // On page load: turn a stored refresh token back into a logged-in session.
   useEffect(() => {
@@ -57,7 +79,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const currentUser = await fetchCurrentUser(access_token);
         if (cancelled) return;
         setUser(currentUser);
-        setAccessToken(access_token);
+        storeAccessToken(access_token);
         setStatus("authenticated");
       } catch (error) {
         if (cancelled) return;
@@ -74,14 +96,66 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [storeAccessToken]);
 
-  const startSession = useCallback((data: AuthResponse) => {
-    setStoredRefreshToken(data.tokens.refresh_token);
-    setUser(data.user);
-    setAccessToken(data.tokens.access_token);
-    setStatus("authenticated");
-  }, []);
+  // Get a new access token using the stored refresh token.
+  // Only a real 401 from the server ends the session; a network or server
+  // problem just fails this one request and leaves the user signed in.
+  const refreshSession = useCallback((): Promise<string> => {
+    if (refreshInFlight.current) return refreshInFlight.current;
+
+    const refreshToken = getStoredRefreshToken();
+    if (!refreshToken) {
+      endSession();
+      return Promise.reject(
+        new ApiError(401, "session_expired", "Your session has expired. Please sign in again."),
+      );
+    }
+
+    const attempt = refreshAccessToken(refreshToken)
+      .then(({ access_token }) => {
+        storeAccessToken(access_token);
+        return access_token;
+      })
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 401) endSession();
+        throw error;
+      })
+      .finally(() => {
+        refreshInFlight.current = null;
+      });
+
+    refreshInFlight.current = attempt;
+    return attempt;
+  }, [endSession, storeAccessToken]);
+
+  const authedCall = useCallback(
+    async <T,>(call: (accessToken: string) => Promise<T>): Promise<T> => {
+      const token = accessTokenRef.current;
+      if (token === null) {
+        throw new ApiError(401, "not_signed_in", "You are not signed in.");
+      }
+      try {
+        return await call(token);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 401) throw error;
+        // Token probably expired: refresh once, then retry once. No further retries.
+        const freshToken = await refreshSession();
+        return call(freshToken);
+      }
+    },
+    [refreshSession],
+  );
+
+  const startSession = useCallback(
+    (data: AuthResponse) => {
+      setStoredRefreshToken(data.tokens.refresh_token);
+      setUser(data.user);
+      storeAccessToken(data.tokens.access_token);
+      setStatus("authenticated");
+    },
+    [storeAccessToken],
+  );
 
   const login = useCallback(
     async (payload: LoginPayload) => {
@@ -106,15 +180,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Even if the server can't be reached, still log out locally.
       }
     }
-    clearStoredRefreshToken();
-    setUser(null);
-    setAccessToken(null);
-    setStatus("unauthenticated");
-  }, []);
+    endSession();
+  }, [endSession]);
 
   const value = useMemo(
-    () => ({ user, accessToken, status, login, register, logout }),
-    [user, accessToken, status, login, register, logout],
+    () => ({ user, accessToken, status, login, register, logout, authedCall }),
+    [user, accessToken, status, login, register, logout, authedCall],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

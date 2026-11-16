@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 30
 
+    # YouTube Data API. Optional at startup so the app and tests run without it;
+    # saving a playlist returns a clear "service unavailable" error until it is set.
+    youtube_api_key: str = ""
+
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.backend_cors_origins.split(",") if o.strip()]

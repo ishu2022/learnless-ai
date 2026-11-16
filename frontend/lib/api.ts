@@ -6,6 +6,7 @@ import type {
   RegisterPayload,
   User,
 } from "@/types/auth";
+import type { Course, CourseDetail } from "@/types/course";
 import type { ReadinessResponse } from "@/types/health";
 
 /**
@@ -40,7 +41,7 @@ export class ApiError extends Error {
 }
 
 interface RequestOptions {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
   accessToken?: string;
 }
@@ -81,7 +82,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     throw new ApiError(res.status, code, message, details);
   }
 
-  // 204 No Content (logout) has no body to parse.
+  // 204 No Content (logout, delete course) has no body to parse.
   if (res.status === 204) return undefined as T;
 
   return (await res.json()) as T;
@@ -111,4 +112,41 @@ export function logoutUser(refreshToken: string): Promise<void> {
 
 export function fetchCurrentUser(accessToken: string): Promise<User> {
   return request<User>("/auth/me", { accessToken });
+}
+
+// ---- Courses (every call needs the signed-in user's access token) ----
+
+// Saves a playlist as a course. The backend asks YouTube, so this can take a moment.
+export function createCourse(accessToken: string, playlistUrl: string): Promise<CourseDetail> {
+  return request<CourseDetail>("/courses", {
+    method: "POST",
+    body: { playlist_url: playlistUrl },
+    accessToken,
+  });
+}
+
+// The user's courses, newest first (without their videos).
+export function listCourses(accessToken: string): Promise<Course[]> {
+  return request<Course[]>("/courses", { accessToken });
+}
+
+// One course with its videos in playlist order.
+export function fetchCourse(accessToken: string, courseId: string): Promise<CourseDetail> {
+  return request<CourseDetail>(`/courses/${courseId}`, { accessToken });
+}
+
+export function renameCourse(
+  accessToken: string,
+  courseId: string,
+  title: string,
+): Promise<Course> {
+  return request<Course>(`/courses/${courseId}`, {
+    method: "PATCH",
+    body: { title },
+    accessToken,
+  });
+}
+
+export function deleteCourse(accessToken: string, courseId: string): Promise<void> {
+  return request<void>(`/courses/${courseId}`, { method: "DELETE", accessToken });
 }
