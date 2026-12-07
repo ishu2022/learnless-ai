@@ -4,20 +4,67 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222 47% 11%;
+    --background: 214 100% 96%;
+    --foreground: 213 40% 21%;
     --card: 0 0% 100%;
-    --muted: 210 40% 96%;
-    --muted-foreground: 215 16% 40%;
-    --border: 214 32% 88%;
-    --primary: 243 75% 52%;
+    --card-foreground: 213 40% 21%;
+    --surface-blue: 215 100% 98%;
+    --muted: 214 82% 94%;
+    --muted-foreground: 215 16% 47%;
+    --border: 214 68% 89%;
+    --primary: 211 64% 40%;
     --primary-foreground: 0 0% 100%;
-    --success: 142 71% 30%;
-    --destructive: 0 72% 45%;
-    --radius: 0.75rem;
+    --brand-deep: 212 70% 30%;
+    --accent: 214 90% 93%;
+    --accent-foreground: 212 70% 30%;
+    --orange: 28 100% 63%;
+    --orange-foreground: 213 55% 18%;
+    --peach: 32 100% 94%;
+    --mint: 159 53% 91%;
+    --lavender: 258 91% 96%;
+    --success: 156 58% 30%;
+    --warning: 28 85% 44%;
+    --destructive: 0 72% 50%;
+    --radius: 0.875rem;
+  }
+
+  /* Coordinated Deep Navy-Blue Dark Theme (never pure black) */
+  .dark {
+    --background: 214 63% 15%;
+    --foreground: 216 100% 96%;
+    --card: 214 58% 20%;
+    --card-foreground: 216 100% 96%;
+    --surface-blue: 214 55% 23%;
+    --muted: 214 52% 25%;
+    --muted-foreground: 214 35% 74%;
+    --border: 214 48% 32%;
+    --primary: 212 80% 60%;
+    --primary-foreground: 214 65% 12%;
+    --brand-deep: 212 90% 78%;
+    --accent: 214 50% 28%;
+    --accent-foreground: 214 95% 86%;
+    --orange: 28 100% 63%;
+    --orange-foreground: 214 65% 14%;
+    --peach: 28 52% 24%;
+    --mint: 160 45% 22%;
+    --lavender: 256 42% 26%;
+    --success: 156 60% 48%;
+    --warning: 32 95% 60%;
+    --destructive: 0 74% 62%;
+  }
+
+  * {
+    @apply border-border;
   }
 
   body {
     @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  h1,
+  h2,
+  h3 {
+    color: hsl(var(--brand-deep));
   }
 }

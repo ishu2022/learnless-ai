@@ -8,6 +8,8 @@ from app.schemas.auth import (
     AccessTokenResponse,
     LoginRequest,
     LoginResponse,
+    PasswordChangeRequest,
+    ProfileUpdateRequest,
     RefreshRequest,
     RegisterRequest,
     RegisterResponse,
@@ -60,3 +62,24 @@ async def logout(payload: RefreshRequest, db: AsyncSession = Depends(get_db)) ->
 async def read_current_user(current_user: User = Depends(get_current_user)) -> UserRead:
     """Return the logged-in user. Requires a valid access token."""
     return UserRead.model_validate(current_user)
+
+
+@router.patch("/me", response_model=UserRead)
+async def update_profile(
+    payload: ProfileUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> UserRead:
+    """Update the signed-in user's full name."""
+    updated = await auth_service.update_profile(db, current_user, payload)
+    return UserRead.model_validate(updated)
+
+
+@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+async def change_password(
+    payload: PasswordChangeRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> None:
+    """Change the signed-in user's password."""
+    await auth_service.change_password(db, current_user, payload)

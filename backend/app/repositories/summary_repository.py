@@ -5,6 +5,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.course import Course
 from app.models.summary import VideoSummary
 from app.models.video import Video
 
@@ -23,6 +24,20 @@ async def list_summaries_for_course(
         .join(VideoSummary, VideoSummary.video_id == Video.id)
         .where(Video.course_id == course_id)
         .order_by(Video.position)
+    )
+    return list(result.all())
+
+
+async def list_summaries_for_user(
+    db: AsyncSession, user_id: uuid.UUID
+) -> list[tuple[Course, Video, VideoSummary]]:
+    """Return all (Course, Video, VideoSummary) records owned by the user, newest first."""
+    result = await db.execute(
+        select(Course, Video, VideoSummary)
+        .join(Video, Video.course_id == Course.id)
+        .join(VideoSummary, VideoSummary.video_id == Video.id)
+        .where(Course.user_id == user_id)
+        .order_by(VideoSummary.updated_at.desc())
     )
     return list(result.all())
 
@@ -66,3 +81,12 @@ async def upsert_summary(
     await db.flush()
     await db.refresh(row)
     return row
+
+
+async def delete_summary_by_video(db: AsyncSession, video_id: uuid.UUID) -> bool:
+    existing = await get_summary_by_video(db, video_id)
+    if existing is None:
+        return False
+    await db.delete(existing)
+    await db.flush()
+    return True

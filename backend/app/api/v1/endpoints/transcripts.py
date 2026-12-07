@@ -10,6 +10,7 @@ from app.db.session import get_db
 from app.models.user import User
 from app.schemas.transcript import (
     CourseTranscriptResult,
+    ManualTranscriptRequest,
     TranscriptExtractRequest,
     TranscriptRead,
     VideoTranscriptRetryResponse,
@@ -56,4 +57,18 @@ async def retry_video_transcript(
     """Retry transcript extraction for a single video."""
     return await transcript_service.retry_video_transcript(
         db, current_user, course_id, video_id
+    )
+
+
+@router.put("/videos/{video_id}/transcript", response_model=VideoTranscriptRetryResponse)
+async def save_manual_transcript(
+    course_id: uuid.UUID,
+    video_id: uuid.UUID,
+    payload: ManualTranscriptRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> VideoTranscriptRetryResponse:
+    """Save a user-provided manual transcript for a video."""
+    return await transcript_service.save_manual_transcript(
+        db, current_user, course_id, video_id, payload
     )

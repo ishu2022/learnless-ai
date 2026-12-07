@@ -34,6 +34,7 @@ interface AuthContextValue {
   login: (payload: LoginPayload) => Promise<void>;
   register: (payload: RegisterPayload) => Promise<void>;
   logout: () => Promise<void>;
+  updateLocalUser: (next: User) => void;
   // Runs a request with the current access token. If the server answers 401
   // (token expired), it gets a new access token ONCE and retries the request ONCE.
   authedCall: <T>(call: (accessToken: string) => Promise<T>) => Promise<T>;
@@ -183,9 +184,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     endSession();
   }, [endSession]);
 
+  const updateLocalUser = useCallback((next: User) => {
+    setUser(next);
+  }, []);
+
   const value = useMemo(
-    () => ({ user, accessToken, status, login, register, logout, authedCall }),
-    [user, accessToken, status, login, register, logout, authedCall],
+    () => ({ user, accessToken, status, login, register, logout, updateLocalUser, authedCall }),
+    [user, accessToken, status, login, register, logout, updateLocalUser, authedCall],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

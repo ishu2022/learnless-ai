@@ -20,7 +20,13 @@ from app.repositories.refresh_token_repository import (
     revoke_refresh_token,
 )
 from app.repositories.user_repository import create_user, get_user_by_email, get_user_by_id
-from app.schemas.auth import LoginRequest, RefreshRequest, RegisterRequest
+from app.schemas.auth import (
+    LoginRequest,
+    PasswordChangeRequest,
+    ProfileUpdateRequest,
+    RefreshRequest,
+    RegisterRequest,
+)
 
 
 async def _issue_refresh_token(db: AsyncSession, user_id) -> str:
@@ -129,3 +135,30 @@ async def logout_user(db: AsyncSession, data: RefreshRequest) -> None:
     if stored_token is not None:
         await revoke_refresh_token(db, stored_token)
         await db.commit()
+
+
+async def update_profile(db: AsyncSession, user: User, data: ProfileUpdateRequest) -> User:
+    """Update the authenticated user's display name."""
+    cleaned = data.full_name.strip()
+    if not cleaned:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Full name cannot be empty.",
+        )
+    user.full_name = cleaned
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+async def change_password(
+    db: AsyncSession, user: User, data: PasswordChangeRequest
+) -> None:
+    """Verify current password and update password hash without leaking credentials."""
+    if not verify_password(data.current_password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect.",
+        )
+    user.password_hash = hash_password(data.new_password)
+    await db.commit()

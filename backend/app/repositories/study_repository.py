@@ -1,6 +1,7 @@
 """Database access for Flashcards, Quizzes, QuizQuestions, and QuizAttempts."""
 
 import uuid
+from datetime import UTC, datetime
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +17,28 @@ async def list_flashcards_for_course(db: AsyncSession, course_id: uuid.UUID) -> 
         .order_by(Flashcard.position, Flashcard.created_at)
     )
     return list(result.scalars().all())
+
+
+async def get_flashcard_for_course(
+    db: AsyncSession, *, flashcard_id: uuid.UUID, course_id: uuid.UUID
+) -> Flashcard | None:
+    result = await db.execute(
+        select(Flashcard).where(
+            Flashcard.id == flashcard_id, Flashcard.course_id == course_id
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+async def update_flashcard_review(
+    db: AsyncSession, card: Flashcard, confidence: str
+) -> Flashcard:
+    card.confidence = confidence
+    card.review_count += 1
+    card.last_reviewed_at = datetime.now(UTC)
+    await db.flush()
+    await db.refresh(card)
+    return card
 
 
 async def delete_flashcards_for_course(

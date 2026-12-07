@@ -16,7 +16,7 @@ from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
-LLM_TIMEOUT = httpx.Timeout(60.0)
+LLM_TIMEOUT = httpx.Timeout(90.0, connect=15.0)
 
 
 class LLMError(Exception):
@@ -135,6 +135,15 @@ async def _call_openai(
         raise LLMProviderError("AI provider returned an unexpected response.") from None
 
 
+_GEMINI_FALLBACK_MODELS = (
+    "gemini-3.5-flash",
+    "gemini-3-flash-preview",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-flash-latest",
+)
+
+
 async def _call_gemini(
     client: httpx.AsyncClient,
     *,
@@ -144,10 +153,9 @@ async def _call_gemini(
     temperature: float,
 ) -> LLMResult:
     s = get_settings()
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{s.gemini_model}:generateContent"
-    )
+    configured = (s.gemini_model or "gemini-3.5-flash").strip().removeprefix("models/")
+    candidates = [configured, *[m for m in _GEMINI_FALLBACK_MODELS if m != configured]]
+
     gen_config: dict = {"temperature": temperature}
     if json_mode:
         gen_config["responseMimeType"] = "application/json"
@@ -158,19 +166,42 @@ async def _call_gemini(
         "generationConfig": gen_config,
     }
 
-    try:
-        resp = await client.post(
-            url,
-            params={"key": s.gemini_api_key.strip()},
-            headers={"Content-Type": "application/json"},
-            json=payload,
+    resp: httpx.Response | None = None
+    used_model = configured
+    for idx, model in enumerate(candidates):
+        used_model = model
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent"
         )
-    except httpx.HTTPError as exc:
-        logger.warning("Gemini request failed: %s", type(exc).__name__)
-        raise LLMProviderError("Could not reach the Gemini API.") from None
+        try:
+            resp = await client.post(
+                url,
+                params={"key": s.gemini_api_key.strip()},
+                headers={"Content-Type": "application/json"},
+                json=payload,
+            )
+        except httpx.HTTPError as exc:
+            logger.warning("Gemini request failed (%s) on model=%s", type(exc).__name__, model)
+            if idx < len(candidates) - 1:
+                continue
+            raise LLMProviderError("Could not reach the Gemini API.") from None
 
+        if resp.status_code in (404, 503) and idx < len(candidates) - 1:
+            logger.warning(
+                "Gemini model %s returned HTTP %s; trying fallback model.",
+                model,
+                resp.status_code,
+            )
+            continue
+        break
+
+    assert resp is not None
+    if resp.status_code == 429:
+        logger.warning("Gemini API returned HTTP 429 (model=%s)", used_model)
+        raise LLMProviderError("Gemini API rate limit reached (HTTP 429). Please retry shortly.")
     if resp.status_code != 200:
-        logger.warning("Gemini API returned HTTP %s", resp.status_code)
+        logger.warning("Gemini API returned HTTP %s (model=%s)", resp.status_code, used_model)
         raise LLMProviderError(f"Gemini API returned HTTP {resp.status_code}.")
 
     try:
@@ -179,7 +210,7 @@ async def _call_gemini(
         text = "".join(p.get("text", "") for p in parts).strip()
         if not text:
             raise ValueError("empty text")
-        return LLMResult(text=text, model_name=s.gemini_model, provider="gemini")
+        return LLMResult(text=text, model_name=used_model, provider="gemini")
     except (ValueError, KeyError, IndexError, TypeError):
         raise LLMProviderError("Gemini API returned an unexpected response.") from None
 

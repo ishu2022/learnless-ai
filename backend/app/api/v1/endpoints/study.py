@@ -11,6 +11,7 @@ from app.models.user import User
 from app.schemas.study import (
     FlashcardGenerateRequest,
     FlashcardRead,
+    FlashcardReviewRequest,
     QuizAttemptCreateRequest,
     QuizAttemptRead,
     QuizGenerateRequest,
@@ -46,6 +47,23 @@ async def generate_flashcards(
     """Generate flashcards strictly from available course content."""
     return await study_service.generate_flashcards(
         db, current_user, course_id, payload or FlashcardGenerateRequest()
+    )
+
+
+@router.patch(
+    "/flashcards/{flashcard_id}/review",
+    response_model=FlashcardRead,
+)
+async def review_flashcard(
+    course_id: uuid.UUID,
+    flashcard_id: uuid.UUID,
+    payload: FlashcardReviewRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> FlashcardRead:
+    """Record a flashcard review ('known' or 'needs_review') in PostgreSQL."""
+    return await study_service.review_flashcard(
+        db, current_user, course_id, flashcard_id, payload
     )
 
 

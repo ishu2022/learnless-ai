@@ -1,25 +1,38 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Clock, ExternalLink, FileText, RefreshCw, Search } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Clock,
+  Copy,
+  Download,
+  ExternalLink,
+  FileText,
+  PencilLine,
+  RefreshCw,
+  Search,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
 import {
   useExtractTranscripts,
   useRetryTranscript,
+  useSaveManualTranscript,
   useVideoTranscript,
 } from "@/hooks/use-course-learning";
 import type { CourseDetail, Video } from "@/types/course";
 
-function statusVariant(status: string): "success" | "destructive" | "muted" {
+function statusVariant(status: string): "success" | "destructive" | "warning" | "muted" {
   if (status === "ready") return "success";
-  if (status === "failed" || status === "unavailable" || status === "rate_limited") {
-    return "destructive";
-  }
+  if (status === "rate_limited") return "warning";
+  if (status === "failed" || status === "unavailable") return "destructive";
   return "muted";
 }
 
@@ -83,15 +96,29 @@ function secondsUntil(iso: string | null | undefined, nowMs: number): number {
   return Math.ceil((target - nowMs) / 1000);
 }
 
-function VideoTranscriptPanel({
+function downloadTextFile(filename: string, content: string) {
+  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function VideoTranscriptPanel({
   courseId,
   video,
+  onSeekTimestamp,
 }: {
   courseId: string;
   video: Video;
+  onSeekTimestamp?: (seconds: number) => void;
 }) {
+  const { showToast } = useToast();
   const [search, setSearch] = useState("");
   const [viewMode, setViewMode] = useState<"segments" | "full">("segments");
+  const [copied, setCopied] = useState(false);
   const { data, isLoading, error, refetch } = useVideoTranscript(courseId, video.id, true);
 
   if (isLoading) {
@@ -102,7 +129,7 @@ function VideoTranscriptPanel({
     return (
       <div className="mt-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
         <p>{error instanceof Error ? error.message : "Could not load transcript."}</p>
-        <Button variant="outline" className="mt-2" onClick={() => refetch()}>
+        <Button variant="outline" size="sm" className="mt-2" onClick={() => refetch()}>
           Try again
         </Button>
       </div>
@@ -113,6 +140,28 @@ function VideoTranscriptPanel({
   const filteredSegments = query
     ? data.segments.filter((s) => s.text.toLowerCase().includes(query))
     : data.segments;
+
+  async function handleCopy() {
+    if (!data) return;
+    try {
+      await navigator.clipboard.writeText(data.full_text);
+      setCopied(true);
+      showToast("Transcript copied to clipboard.");
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      showToast("Could not access clipboard.", "error");
+    }
+  }
+
+  function handleDownload() {
+    if (!data) return;
+    const content = data.segments.length
+      ? data.segments.map((s) => `[${formatTime(s.start)}] ${s.text}`).join("\n")
+      : data.full_text;
+    const safeTitle = video.title.replace(/[^a-z0-9-_]+/gi, "_").slice(0, 60) || "transcript";
+    downloadTextFile(`${safeTitle}.txt`, content);
+    showToast("Transcript downloaded.");
+  }
 
   return (
     <div className="mt-3 flex flex-col gap-3 rounded-md border border-border bg-muted/40 p-4">
@@ -125,19 +174,27 @@ function VideoTranscriptPanel({
           <span>{data.word_count.toLocaleString()} words</span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button type="button" variant="outline" size="sm" onClick={handleCopy}>
+            {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? "Copied" : "Copy"}
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={handleDownload}>
+            <Download className="h-3.5 w-3.5" />
+            Download
+          </Button>
           <Button
             type="button"
+            size="sm"
             variant={viewMode === "segments" ? "primary" : "outline"}
-            className="px-3 py-1 text-xs"
             onClick={() => setViewMode("segments")}
           >
             Timestamps
           </Button>
           <Button
             type="button"
+            size="sm"
             variant={viewMode === "full" ? "primary" : "outline"}
-            className="px-3 py-1 text-xs"
             onClick={() => setViewMode("full")}
           >
             Full text
@@ -159,7 +216,7 @@ function VideoTranscriptPanel({
       )}
 
       {viewMode === "full" ? (
-        <p className="max-h-80 overflow-y-auto whitespace-pre-wrap rounded-md bg-background p-3 text-sm leading-relaxed">
+        <p className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-md bg-background p-4 text-sm leading-relaxed">
           {data.full_text}
         </p>
       ) : filteredSegments.length === 0 ? (
@@ -167,17 +224,27 @@ function VideoTranscriptPanel({
           No transcript lines match &ldquo;{search}&rdquo;.
         </p>
       ) : (
-        <ul className="max-h-80 divide-y divide-border overflow-y-auto rounded-md bg-background px-3">
+        <ul className="max-h-96 divide-y divide-border overflow-y-auto rounded-md bg-background px-3">
           {filteredSegments.map((seg, idx) => (
             <li key={`${seg.start}-${idx}`} className="flex items-start gap-3 py-2 text-sm">
-              <a
-                href={`https://www.youtube.com/watch?v=${video.youtube_video_id}&t=${Math.floor(seg.start)}s`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="shrink-0 font-mono text-xs font-medium text-primary hover:underline"
-              >
-                {formatTime(seg.start)}
-              </a>
+              {onSeekTimestamp ? (
+                <button
+                  type="button"
+                  onClick={() => onSeekTimestamp(Math.floor(seg.start))}
+                  className="shrink-0 rounded bg-accent px-1.5 py-0.5 font-mono text-xs font-medium text-accent-foreground hover:opacity-85"
+                >
+                  {formatTime(seg.start)}
+                </button>
+              ) : (
+                <a
+                  href={`https://www.youtube.com/watch?v=${video.youtube_video_id}&t=${Math.floor(seg.start)}s`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="shrink-0 font-mono text-xs font-medium text-primary hover:underline"
+                >
+                  {formatTime(seg.start)}
+                </a>
+              )}
               <span className="leading-relaxed">{seg.text}</span>
             </li>
           ))}
@@ -187,9 +254,84 @@ function VideoTranscriptPanel({
   );
 }
 
-export function TranscriptsTab({ course }: { course: CourseDetail }) {
+function ManualTranscriptEditor({
+  courseId,
+  videoId,
+  onSaved,
+}: {
+  courseId: string;
+  videoId: string;
+  onSaved: () => void;
+}) {
+  const { showToast } = useToast();
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const mutation = useSaveManualTranscript(courseId);
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    const trimmed = text.trim();
+    if (trimmed.length < 30) {
+      setError("Please enter at least 30 characters of spoken transcript text.");
+      return;
+    }
+    try {
+      await mutation.mutateAsync({ videoId, fullText: trimmed });
+      showToast("Manual transcript saved.");
+      setText("");
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save manual transcript.");
+    }
+  }
+
+  return (
+    <form
+      onSubmit={handleSave}
+      className="mt-3 flex flex-col gap-2.5 rounded-md border border-border bg-muted/30 p-3"
+    >
+      <label htmlFor={`manual-tx-${videoId}`} className="text-xs font-semibold">
+        Paste manual transcript (fallback when captions are disabled or limited)
+      </label>
+      <Textarea
+        id={`manual-tx-${videoId}`}
+        rows={5}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="Paste the lecture transcript or captions here (minimum 8 words)…"
+        disabled={mutation.isPending}
+      />
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={onSaved} disabled={mutation.isPending}>
+          Cancel
+        </Button>
+        <Button type="submit" size="sm" disabled={mutation.isPending}>
+          {mutation.isPending ? "Saving…" : "Save Transcript"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+export function TranscriptsTab({
+  course,
+  focusVideoId,
+  onSeekTimestamp,
+}: {
+  course: CourseDetail;
+  focusVideoId?: string;
+  onSeekTimestamp?: (seconds: number) => void;
+}) {
   const queryClient = useQueryClient();
-  const [expandedVideoId, setExpandedVideoId] = useState<string | null>(null);
+  const { showToast } = useToast();
+  const [expandedVideoId, setExpandedVideoId] = useState<string | null>(focusVideoId ?? null);
+  const [manualEditorId, setManualEditorId] = useState<string | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [batchMessage, setBatchMessage] = useState<string | null>(null);
@@ -199,7 +341,9 @@ export function TranscriptsTab({ course }: { course: CourseDetail }) {
   const extractMutation = useExtractTranscripts(course.id);
   const retryMutation = useRetryTranscript(course.id);
 
-  const videos = [...course.videos].sort((a, b) => a.position - b.position);
+  const allVideos = [...course.videos].sort((a, b) => a.position - b.position);
+  const videos = focusVideoId ? allVideos.filter((v) => v.id === focusVideoId) : allVideos;
+
   const readyCount = videos.filter((v) => v.status === "ready").length;
   const noTxCount = videos.filter((v) => v.status === "no_transcript").length;
   const unavailableCount = videos.filter((v) => v.status === "unavailable").length;
@@ -215,16 +359,12 @@ export function TranscriptsTab({ course }: { course: CourseDetail }) {
 
   useEffect(() => {
     if (!hasFutureTimers) return;
-    const id = setInterval(() => {
-      const current = Date.now();
-      setNowMs(current);
-    }, 1000);
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
   }, [hasFutureTimers]);
 
   const courseCooldownSec = secondsUntil(course.extraction_cooldown_until, nowMs);
 
-  // Refresh course once cooldown reaches 0 so server-evaluated can_retry updates cleanly.
   useEffect(() => {
     if (course.extraction_cooldown_until && courseCooldownSec === 0) {
       queryClient.invalidateQueries({ queryKey: ["course"] });
@@ -247,12 +387,12 @@ export function TranscriptsTab({ course }: { course: CourseDetail }) {
       setNowMs(Date.now());
       if (res.rate_limited) {
         setRateLimitedNotice(
-          "YouTube is temporarily limiting caption requests. Extraction paused safely to protect your IP—please wait for the cooldown before trying again.",
+          "YouTube is temporarily limiting caption requests. Extraction paused safely — please wait for the cooldown before trying again.",
         );
       } else {
-        setBatchMessage(
-          `Processed ${res.processed_count} video(s): ${res.ready_count} ready, ${res.no_transcript_count} no captions, ${res.rate_limited_count} rate limited, ${res.failed_count} failed.`,
-        );
+        const msg = `Processed ${res.processed_count} video(s): ${res.ready_count} ready, ${res.no_transcript_count} no captions, ${res.rate_limited_count} rate limited, ${res.failed_count} failed.`;
+        setBatchMessage(msg);
+        showToast("Transcript extraction complete.");
       }
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Could not extract transcripts.");
@@ -270,6 +410,9 @@ export function TranscriptsTab({ course }: { course: CourseDetail }) {
         setRateLimitedNotice(
           "YouTube is temporarily limiting caption requests. Please wait before trying again.",
         );
+      } else if (res.video.status === "ready") {
+        showToast("Transcript extracted successfully.");
+        setExpandedVideoId(videoId);
       }
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Retry failed.");
@@ -280,95 +423,102 @@ export function TranscriptsTab({ course }: { course: CourseDetail }) {
 
   return (
     <section className="flex flex-col gap-4">
-      <Card>
-        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <FileText className="h-4 w-4 text-primary" />
-              Video Transcripts
-            </CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {readyCount} ready · {pendingCount} pending · {noTxCount} no captions
-              {unavailableCount > 0 ? ` · ${unavailableCount} unavailable` : ""}
-              {rateLimitedCount > 0 ? ` · ${rateLimitedCount} rate limited` : ""} · {failedCount}{" "}
-              failed
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              onClick={() => handleExtract(false)}
-              disabled={
-                extractMutation.isPending ||
-                retryingId !== null ||
-                videos.length === 0 ||
-                extractableCount === 0 ||
-                courseCooldownSec > 0
-              }
-            >
-              {extractMutation.isPending
-                ? "Extracting…"
-                : courseCooldownSec > 0
-                  ? `Cooldown (${formatCountdown(courseCooldownSec)})`
-                  : "Extract Transcripts"}
-            </Button>
-            {readyCount > 0 && (
+      {!focusVideoId && (
+        <Card>
+          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <FileText className="h-4 w-4 text-primary" />
+                Video Transcripts
+              </CardTitle>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {readyCount} ready · {pendingCount} pending · {noTxCount} no captions
+                {unavailableCount > 0 ? ` · ${unavailableCount} unavailable` : ""}
+                {rateLimitedCount > 0 ? ` · ${rateLimitedCount} rate limited` : ""} · {failedCount}{" "}
+                failed
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
               <Button
-                variant="outline"
-                onClick={() => handleExtract(true)}
+                onClick={() => handleExtract(false)}
                 disabled={
                   extractMutation.isPending ||
                   retryingId !== null ||
+                  videos.length === 0 ||
+                  extractableCount === 0 ||
                   courseCooldownSec > 0
                 }
               >
-                Re-extract All
+                {extractMutation.isPending
+                  ? "Extracting…"
+                  : courseCooldownSec > 0
+                    ? `Cooldown (${formatCountdown(courseCooldownSec)})`
+                    : "Extract Transcripts"}
               </Button>
+              {readyCount > 0 && (
+                <Button
+                  variant="outline"
+                  onClick={() => handleExtract(true)}
+                  disabled={
+                    extractMutation.isPending ||
+                    retryingId !== null ||
+                    courseCooldownSec > 0
+                  }
+                >
+                  Re-extract All
+                </Button>
+              )}
+            </div>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <p className="text-xs text-muted-foreground">
+              Captions are fetched sequentially with safe pacing from YouTube&apos;s public caption
+              tracks. Existing transcripts are always preserved.
+            </p>
+
+            {courseCooldownSec > 0 && (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-md border border-border bg-muted/60 p-3 text-sm"
+              >
+                <Clock className="h-4 w-4 shrink-0 text-primary" />
+                <span>
+                  Cooldown active. Retry available in{" "}
+                  <strong>{formatCountdown(courseCooldownSec)}</strong>.
+                </span>
+              </div>
             )}
-          </div>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3">
-          <p className="text-xs text-muted-foreground">
-            Captions are fetched sequentially with safe pacing from YouTube&apos;s public caption
-            tracks. Existing transcripts are always preserved. If YouTube temporarily limits
-            requests, extraction pauses automatically until the cooldown ends.
-          </p>
 
-          {courseCooldownSec > 0 && (
-            <div
-              role="status"
-              className="flex items-center gap-2 rounded-md border border-border bg-muted/60 p-3 text-sm"
-            >
-              <Clock className="h-4 w-4 shrink-0 text-primary" />
-              <span>
-                Cooldown active. Retry available in{" "}
-                <strong>{formatCountdown(courseCooldownSec)}</strong>.
-              </span>
-            </div>
-          )}
+            {rateLimitedNotice && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{rateLimitedNotice}</span>
+              </div>
+            )}
 
-          {rateLimitedNotice && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive"
-            >
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{rateLimitedNotice}</span>
-            </div>
-          )}
+            {batchMessage && (
+              <p role="status" className="rounded-md bg-success/10 p-3 text-sm text-success">
+                {batchMessage}
+              </p>
+            )}
 
-          {batchMessage && (
-            <p role="status" className="rounded-md bg-success/10 p-3 text-sm text-success">
-              {batchMessage}
-            </p>
-          )}
+            {bannerError && (
+              <p role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+                {bannerError}
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
-          {bannerError && (
-            <p role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
-              {bannerError}
-            </p>
-          )}
-        </CardContent>
-      </Card>
+      {focusVideoId && (rateLimitedNotice || bannerError) && (
+        <div role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+          {rateLimitedNotice || bannerError}
+        </div>
+      )}
 
       {videos.length === 0 ? (
         <Card>
@@ -378,10 +528,10 @@ export function TranscriptsTab({ course }: { course: CourseDetail }) {
         </Card>
       ) : (
         <Card>
-          <CardContent className="pt-2">
+          <CardContent className="pt-3">
             <ul className="divide-y divide-border">
               {videos.map((video) => {
-                const isExpanded = expandedVideoId === video.id;
+                const isExpanded = focusVideoId ? video.has_transcript || video.status === "ready" : expandedVideoId === video.id;
                 const canView = video.has_transcript || video.status === "ready";
                 const isRetrying = retryingId === video.id;
                 const videoCooldownSec = secondsUntil(video.next_retry_at, nowMs);
@@ -429,10 +579,10 @@ export function TranscriptsTab({ course }: { course: CourseDetail }) {
                           <ExternalLink className="h-3 w-3" />
                         </a>
 
-                        {canView && (
+                        {canView && !focusVideoId && (
                           <Button
                             variant="outline"
-                            className="px-3 py-1.5 text-xs"
+                            size="sm"
                             onClick={() => setExpandedVideoId(isExpanded ? null : video.id)}
                           >
                             {isExpanded ? "Hide Transcript" : "View Transcript"}
@@ -442,18 +592,47 @@ export function TranscriptsTab({ course }: { course: CourseDetail }) {
                         {retryAllowed && (
                           <Button
                             variant="outline"
-                            className="gap-1.5 px-3 py-1.5 text-xs"
+                            size="sm"
                             disabled={isRetrying || extractMutation.isPending || retryingId !== null}
                             onClick={() => handleRetry(video.id)}
                           >
                             <RefreshCw className={`h-3 w-3 ${isRetrying ? "animate-spin" : ""}`} />
-                            {isRetrying ? "Retrying…" : "Retry"}
+                            {isRetrying
+                              ? "Retrying…"
+                              : video.status === "pending"
+                                ? "Extract Transcript"
+                                : "Retry"}
                           </Button>
                         )}
+
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            setManualEditorId(manualEditorId === video.id ? null : video.id)
+                          }
+                        >
+                          <PencilLine className="h-3.5 w-3.5" />
+                          {canView ? "Edit" : "Paste Manual"}
+                        </Button>
                       </div>
                     </div>
 
-                    {isExpanded && <VideoTranscriptPanel courseId={course.id} video={video} />}
+                    {manualEditorId === video.id && (
+                      <ManualTranscriptEditor
+                        courseId={course.id}
+                        videoId={video.id}
+                        onSaved={() => setManualEditorId(null)}
+                      />
+                    )}
+
+                    {isExpanded && (
+                      <VideoTranscriptPanel
+                        courseId={course.id}
+                        video={video}
+                        onSeekTimestamp={onSeekTimestamp}
+                      />
+                    )}
                   </li>
                 );
               })}

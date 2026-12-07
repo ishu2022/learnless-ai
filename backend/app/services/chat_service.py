@@ -10,6 +10,7 @@ from app.integrations.llm import (
     LLMNotConfiguredError,
     LLMProviderError,
     generate_text,
+    is_llm_configured,
 )
 from app.integrations.transcripts import is_usable_transcript_text
 from app.models.chat_message import ChatMessage
@@ -32,10 +33,13 @@ _UNAVAILABLE_IN_COURSE_REPLY = (
 )
 
 _CHAT_SYSTEM_PROMPT = (
-    "You are the LearnLess AI Course Assistant. Answer the student's question using ONLY "
-    "the provided course excerpts below. Cite the source video number/title in your answer. "
-    "If the provided excerpts do NOT contain the answer, respond clearly that the answer is "
-    "not available in the course material — never guess or use outside knowledge."
+    "You are the LearnLess AI Course Assistant. Answer the student's question clearly and "
+    "in student-friendly language using ONLY the provided course excerpts below. "
+    "Support questions in English, Hindi, or Hinglish regardless of the transcript language, "
+    "and reply in the same language used by the student. "
+    "Include key concepts and brief examples when supported by the excerpts, and cite the source "
+    "video number/title. If the provided excerpts do NOT contain the answer, respond clearly "
+    "that the answer is not available in the course material — never guess or invent facts."
 )
 
 
@@ -128,6 +132,21 @@ async def ask_course_assistant(
 ) -> ChatAskResponse:
     course = await _get_owned_course(db, course_id, user.id)
 
+    if data.video_id is not None:
+        video = await course_repo.get_video_for_course(
+            db, course_id=course.id, video_id=data.video_id
+        )
+        if video is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found")
+
+    prior_history = await chat_repo.list_messages_for_course(
+        db, course_id=course.id, user_id=user.id
+    )
+    recent_turns = [
+        f"{'Student' if m.role == 'user' else 'Assistant'}: {m.content[:350]}"
+        for m in prior_history[-4:]
+    ]
+
     tx_rows = await transcript_repo.list_transcripts_for_course(db, course.id)
     usable_tx_rows = [
         (v, tx) for v, tx in tx_rows if is_usable_transcript_text(tx.full_text)
@@ -146,6 +165,7 @@ async def ask_course_assistant(
         generation_mode=None,
         created_at=user_ts,
     )
+    course.last_studied_at = user_ts
     assistant_ts = max(datetime.now(UTC), user_ts + timedelta(microseconds=10))
 
     if not usable_tx_rows and not sum_rows:
@@ -167,7 +187,12 @@ async def ask_course_assistant(
         )
 
     passages = await retrieve_course_passages(
-        db, course_id=course.id, query=data.message, top_k=5
+        db,
+        course_id=course.id,
+        query=data.message,
+        top_k=5,
+        video_id=data.video_id,
+        allow_cross_lingual_fallback=is_llm_configured(),
     )
 
     if not passages:
@@ -197,8 +222,12 @@ async def ask_course_assistant(
         f"{_format_timestamp(p.start_seconds)} ({p.source_type})]\n{p.text}"
         for i, p in enumerate(passages, start=1)
     ]
+    history_section = (
+        "Recent Conversation:\n" + "\n".join(recent_turns) + "\n\n" if recent_turns else ""
+    )
     prompt = (
         f"Course: {course.title}\n"
+        f"{history_section}"
         f"Student Question: {data.message}\n\n"
         f"Course Excerpts:\n\n" + "\n\n".join(context_blocks)
     )

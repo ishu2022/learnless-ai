@@ -29,6 +29,7 @@ from app.repositories import transcript_repository as transcript_repo
 from app.schemas.course import VideoRead
 from app.schemas.transcript import (
     CourseTranscriptResult,
+    ManualTranscriptRequest,
     TranscriptExtractRequest,
     TranscriptRead,
     VideoTranscriptRetryResponse,
@@ -254,6 +255,8 @@ async def build_video_reads(
                 next_retry_at=next_retry_at,
                 can_retry=can_retry,
                 retry_blocked_reason=blocked_reason,
+                is_completed=v.is_completed,
+                completed_at=v.completed_at,
             )
         )
     return reads
@@ -753,3 +756,67 @@ async def get_video_transcript(
             detail="Transcript has not been extracted for this video yet.",
         )
     return transcript
+
+
+async def save_manual_transcript(
+    db: AsyncSession,
+    user: User,
+    course_id: uuid.UUID,
+    video_id: uuid.UUID,
+    data: ManualTranscriptRequest,
+) -> VideoTranscriptRetryResponse:
+    """Save a user-provided manual transcript when YouTube captions are unavailable."""
+    from app.integrations.transcripts import clean_spoken_text, is_usable_transcript_text
+
+    course = await _get_owned_course(db, course_id, user.id)
+    video = await course_repo.get_video_for_course(db, course_id=course.id, video_id=video_id)
+    if video is None:
+        raise _video_not_found()
+
+    cleaned = clean_spoken_text(data.full_text)
+    if not is_usable_transcript_text(cleaned):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Manual transcript must contain at least 8 meaningful spoken words "
+                "and 30 characters."
+            ),
+        )
+
+    # Split into readable ~25-word segments for search & display.
+    words = cleaned.split()
+    segments = [
+        {
+            "text": " ".join(words[i : i + 25]),
+            "start": float(idx * 10),
+            "duration": 10.0,
+        }
+        for idx, i in enumerate(range(0, len(words), 25))
+    ]
+    transcript = await transcript_repo.upsert_transcript(
+        db,
+        video_id=video.id,
+        language=data.language.strip() or "en",
+        is_auto_generated=False,
+        full_text=cleaned,
+        segments=segments,
+        word_count=len(words),
+    )
+    video.status = VideoStatus.READY.value
+    video.transcript_error = None
+    video.last_error_code = None
+    video.debug_error = None
+    video.retry_count = 0
+    video.next_retry_at = None
+    course.last_studied_at = _utcnow()
+
+    videos = await course_repo.list_videos_for_course(db, course.id)
+    _recompute_course_status(course, videos)
+    await db.commit()
+
+    video_read = (await build_video_reads(db, course.id, [video]))[0]
+    return VideoTranscriptRetryResponse(
+        video=video_read,
+        transcript=TranscriptRead.model_validate(transcript),
+        extraction_cooldown_until=course.extraction_cooldown_until,
+    )

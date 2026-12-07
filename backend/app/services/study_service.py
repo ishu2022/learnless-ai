@@ -2,6 +2,7 @@
 
 import re
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +24,7 @@ from app.repositories import transcript_repository as transcript_repo
 from app.schemas.study import (
     FlashcardGenerateRequest,
     FlashcardRead,
+    FlashcardReviewRequest,
     QuizAttemptCreateRequest,
     QuizAttemptQuestionFeedback,
     QuizAttemptRead,
@@ -32,30 +34,45 @@ from app.schemas.study import (
     QuizzesOverviewResponse,
 )
 
-_MAX_SOURCE_CHARS = 20000
+_MAX_SOURCE_CHARS = 28000
 
 _FLASHCARD_PROMPT = (
-    "You are an educational flashcard generator. Generate Q&A flashcards ONLY from the "
-    "provided course content below. Never use outside facts not supported by the course text.\n"
+    "You are an expert active-recall flashcard designer for LearnLess AI. "
+    "Generate meaningful, non-repetitive Q&A flashcards strictly from the provided content.\n"
+    "Quality rules:\n"
+    "- Cover diverse angles: core intuition ('Why...'), mechanisms ('How...'), "
+    "comparisons, edge cases, and practical application examples from the lecture.\n"
+    "- Every question must test a distinct concept — never repeat or reword the same card.\n"
+    "- Answers must be clear, accurate, self-contained (1-3 sentences), and grounded.\n"
+    "- Never invent facts outside the provided course text.\n"
     "Respond ONLY with valid JSON:\n"
     "{\n"
     '  "flashcards": [\n'
-    '    {"video_number": 1, "topic": "Short topic", "question": "Q?", "answer": "A."}\n'
+    '    {"video_number": 1, "topic": "Concept topic", '
+    '"question": "Thoughtful question?", "answer": "Clear grounded answer."}\n'
     "  ]\n"
     "}"
 )
 
 _QUIZ_PROMPT = (
-    "You are an educational quiz generator. Generate multiple-choice questions with EXACTLY "
-    "4 options per question ONLY from the provided course content below. Never invent facts.\n"
+    "You are an expert assessment writer for LearnLess AI. "
+    "Generate conceptual and application-based multiple-choice questions with EXACTLY 4 options "
+    "per question strictly from the provided course content. Never invent outside facts.\n"
+    "Quality rules:\n"
+    "- Focus on understanding, reasoning, predicting outcomes, debugging/error cases, "
+    "comparisons, and practical scenarios taught in the lecture rather than trivial recall.\n"
+    "- Ensure all 4 options are plausible, clear, and distinct — no joke distractors.\n"
+    "- Vary correct_option_index across 0, 1, 2, and 3 across questions.\n"
+    "- Never repeat the same question or concept.\n"
+    "- Write a concise 1-2 sentence explanation clarifying why the correct option is right.\n"
     "Respond ONLY with valid JSON:\n"
     "{\n"
     '  "questions": [\n'
     "    {\n"
     '      "video_number": 1,\n'
-    '      "question": "Clear question?",\n'
+    '      "question": "Conceptual or application question?",\n'
     '      "options": ["Option A", "Option B", "Option C", "Option D"],\n'
-    '      "correct_option_index": 0,\n'
+    '      "correct_option_index": 2,\n'
     '      "explanation": "Why this option is correct based on the course."\n'
     "    }\n"
     "  ]\n"
@@ -115,7 +132,7 @@ async def _collect_course_sources(
                 )
                 parts.append("Concepts: " + c_text)
         if usable_tx and tx is not None:
-            parts.append(f"Transcript excerpt: {clean_spoken_text(tx.full_text)[:3500]}")
+            parts.append(f"Transcript excerpt: {clean_spoken_text(tx.full_text)[:7000]}")
 
         sources.append(
             {
@@ -294,10 +311,50 @@ async def list_flashcards(
             answer=c.answer,
             topic=c.topic,
             generation_mode=c.generation_mode,
+            confidence=c.confidence,
+            review_count=c.review_count,
+            last_reviewed_at=c.last_reviewed_at,
             created_at=c.created_at,
         )
         for c in cards
     ]
+
+
+async def review_flashcard(
+    db: AsyncSession,
+    user: User,
+    course_id: uuid.UUID,
+    flashcard_id: uuid.UUID,
+    data: FlashcardReviewRequest,
+) -> FlashcardRead:
+    course = await _get_owned_course(db, course_id, user.id)
+    card = await study_repo.get_flashcard_for_course(
+        db, flashcard_id=flashcard_id, course_id=course.id
+    )
+    if card is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Flashcard not found")
+
+    updated = await study_repo.update_flashcard_review(db, card, data.confidence)
+    course.last_studied_at = datetime.now(UTC)
+    await db.commit()
+
+    videos = await course_repo.list_videos_for_course(db, course.id)
+    title_by_id = {v.id: v.title for v in videos}
+    return FlashcardRead(
+        id=updated.id,
+        course_id=updated.course_id,
+        video_id=updated.video_id,
+        video_title=title_by_id.get(updated.video_id) if updated.video_id else None,
+        position=updated.position,
+        question=updated.question,
+        answer=updated.answer,
+        topic=updated.topic,
+        generation_mode=updated.generation_mode,
+        confidence=updated.confidence,
+        review_count=updated.review_count,
+        last_reviewed_at=updated.last_reviewed_at,
+        created_at=updated.created_at,
+    )
 
 
 async def generate_flashcards(
@@ -310,7 +367,7 @@ async def generate_flashcards(
     sources = await _collect_course_sources(db, course.id, data.video_id)
     if not sources:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Extract at least one video transcript before generating flashcards.",
         )
 
@@ -330,13 +387,18 @@ async def generate_flashcards(
         )
         parsed = parse_json_response(result.text)
         raw_cards = parsed.get("flashcards", []) if isinstance(parsed, dict) else parsed
-        for entry in raw_cards[: data.count]:
+        seen_fc: set[str] = set()
+        for entry in raw_cards:
+            if len(items) >= data.count:
+                break
             if not isinstance(entry, dict):
                 continue
             q = str(entry.get("question") or "").strip()
             a = str(entry.get("answer") or "").strip()
-            if not q or not a:
+            norm_q = re.sub(r"\s+", " ", q.lower())
+            if not q or not a or norm_q in seen_fc:
                 continue
+            seen_fc.add(norm_q)
             vid_num = entry.get("video_number")
             matched_video = (
                 source_by_num.get(int(vid_num))
@@ -485,7 +547,7 @@ async def generate_quiz(
     sources = await _collect_course_sources(db, course.id, data.video_id)
     if not sources:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Extract at least one video transcript before generating a quiz.",
         )
 
@@ -508,21 +570,27 @@ async def generate_quiz(
         )
         parsed = parse_json_response(result.text)
         raw_qs = parsed.get("questions", []) if isinstance(parsed, dict) else parsed
-        for entry in raw_qs[: data.num_questions]:
+        seen_qs: set[str] = set()
+        for entry in raw_qs:
+            if len(questions) >= data.num_questions:
+                break
             if not isinstance(entry, dict):
                 continue
             q_text = str(entry.get("question") or "").strip()
+            norm_q = re.sub(r"\s+", " ", q_text.lower())
             options = [str(o).strip() for o in (entry.get("options") or []) if str(o).strip()]
             idx = entry.get("correct_option_index")
             explanation = str(entry.get("explanation") or "").strip()
             if (
                 not q_text
+                or norm_q in seen_qs
                 or len(options) != 4
                 or not isinstance(idx, int)
                 or idx < 0
                 or idx > 3
             ):
                 continue
+            seen_qs.add(norm_q)
             vid_num = entry.get("video_number")
             matched_video = (
                 source_by_num.get(int(vid_num))

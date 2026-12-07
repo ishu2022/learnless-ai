@@ -12,6 +12,29 @@ class CourseCreateRequest(BaseModel):
     playlist_url: str = Field(max_length=2048)
 
 
+class SingleVideoImportRequest(BaseModel):
+    video_url: str = Field(max_length=2048)
+    title: str | None = Field(default=None, max_length=255)
+
+
+class YouTubePreviewRequest(BaseModel):
+    url: str = Field(max_length=2048)
+
+
+class YouTubePreviewResponse(BaseModel):
+    kind: str  # "video" | "playlist"
+    youtube_id: str
+    canonical_url: str
+    title: str
+    thumbnail_url: str | None
+    duration_seconds: int | None = None
+    video_count: int = 1
+
+
+class VideoProgressUpdateRequest(BaseModel):
+    is_completed: bool
+
+
 class CourseRenameRequest(BaseModel):
     # Spaces around the title are removed, so a title of only spaces is rejected.
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -39,6 +62,8 @@ class VideoRead(BaseModel):
     next_retry_at: datetime | None = None
     can_retry: bool = False
     retry_blocked_reason: str | None = None
+    is_completed: bool = False
+    completed_at: datetime | None = None
 
 
 class CourseRead(BaseModel):
@@ -52,6 +77,12 @@ class CourseRead(BaseModel):
     status: str
     status_message: str | None
     extraction_cooldown_until: datetime | None = None
+    last_studied_at: datetime | None = None
+    total_videos: int = 0
+    completed_videos: int = 0
+    ready_transcripts: int = 0
+    summarized_videos: int = 0
+    completion_percentage: float = 0.0
     created_at: datetime
     updated_at: datetime
 

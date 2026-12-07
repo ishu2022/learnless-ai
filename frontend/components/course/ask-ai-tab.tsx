@@ -1,12 +1,15 @@
 "use client";
 
-import { ExternalLink, MessageSquare, Send, Trash2 } from "lucide-react";
+import { Check, Copy, ExternalLink, MessageSquare, Send, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/components/ui/toast";
 import {
   useAskCourseAssistant,
   useChatHistory,
@@ -22,16 +25,47 @@ function formatTimestamp(seconds: number | null): string {
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
-function AssistantBubble({ msg }: { msg: ChatMessage }) {
+function AssistantBubble({
+  msg,
+  onSeekTimestamp,
+}: {
+  msg: ChatMessage;
+  onSeekTimestamp?: (seconds: number, youtubeVideoId: string) => void;
+}) {
+  const { showToast } = useToast();
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(msg.content);
+      setCopied(true);
+      showToast("Answer copied to clipboard.");
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      showToast("Could not copy answer.", "error");
+    }
+  }
+
   return (
-    <div className="flex flex-col gap-2 self-start rounded-lg border border-border bg-muted/40 p-4 sm:max-w-[85%]">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold text-primary">AI Course Assistant</span>
-        {msg.generation_mode === "demo" && <Badge variant="muted">Demo Extractive</Badge>}
-        {msg.generation_mode === "ai" && <Badge variant="success">AI</Badge>}
-        {!msg.answered_from_course && (
-          <Badge variant="destructive">Not found in course material</Badge>
-        )}
+    <div className="flex flex-col gap-2 self-start rounded-2xl rounded-tl-sm border border-[#D4E4F8] bg-white p-4 shadow-sm sm:max-w-[85%] dark:border-border dark:bg-card">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-brand-deep">LearnLess AI Tutor</span>
+          {msg.generation_mode === "demo" && <Badge variant="warning">Demo Extractive</Badge>}
+          {msg.generation_mode === "ai" && <Badge variant="success">AI</Badge>}
+          {!msg.answered_from_course && (
+            <Badge variant="destructive">Not found in course material</Badge>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label="Copy answer"
+          className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
+          {copied ? "Copied" : "Copy"}
+        </button>
       </div>
 
       <p className="whitespace-pre-wrap text-sm leading-relaxed">{msg.content}</p>
@@ -49,19 +83,29 @@ function AssistantBubble({ msg }: { msg: ChatMessage }) {
               return (
                 <li
                   key={`${src.video_id}-${src.source_type}-${idx}`}
-                  className="rounded-md bg-background p-2 text-xs"
+                  className="rounded-md bg-background p-2.5 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <a
-                      href={ytUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-                    >
-                      Video #{src.position + 1}: {src.video_title}
-                      {src.start_seconds !== null && ` (${formatTimestamp(src.start_seconds)})`}
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
+                    {onSeekTimestamp && t !== null ? (
+                      <button
+                        type="button"
+                        onClick={() => onSeekTimestamp(t, src.youtube_video_id)}
+                        className="inline-flex items-center gap-1 text-left font-medium text-primary hover:underline"
+                      >
+                        Video #{src.position + 1}: {src.video_title} ({formatTimestamp(src.start_seconds)})
+                      </button>
+                    ) : (
+                      <a
+                        href={ytUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                      >
+                        Video #{src.position + 1}: {src.video_title}
+                        {src.start_seconds !== null && ` (${formatTimestamp(src.start_seconds)})`}
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
                     <Badge variant="muted" className="capitalize">
                       {src.source_type}
                     </Badge>
@@ -79,21 +123,42 @@ function AssistantBubble({ msg }: { msg: ChatMessage }) {
 
 export function AskAiTab({
   course,
+  focusVideoId,
+  onSeekTimestamp,
   onGoToTranscripts,
 }: {
   course: CourseDetail;
+  focusVideoId?: string;
+  onSeekTimestamp?: (seconds: number, youtubeVideoId: string) => void;
   onGoToTranscripts: () => void;
 }) {
+  const { showToast } = useToast();
   const { data: messages, isLoading, error, refetch } = useChatHistory(course.id);
   const askMutation = useAskCourseAssistant(course.id);
   const clearMutation = useClearChatHistory(course.id);
 
   const [input, setInput] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const hasContent = course.videos.some(
     (v) => v.has_transcript || v.has_summary || v.status === "ready",
   );
+  const activeVideo = focusVideoId
+    ? course.videos.find((v) => v.id === focusVideoId)
+    : undefined;
+
+  const suggestions = activeVideo
+    ? [
+        `What are the main concepts explained in "${activeVideo.title}"?`,
+        `Summarize "${activeVideo.title}" in simple terms.`,
+        `Give key exam takeaways from "${activeVideo.title}".`,
+      ]
+    : [
+        `What are the main topics covered in "${course.title}"?`,
+        "Summarize the key takeaways from the ready videos.",
+        "Explain the most important concept in simple terms.",
+      ];
 
   async function sendQuestion(question: string) {
     const trimmed = question.trim();
@@ -101,7 +166,7 @@ export function AskAiTab({
     setActionError(null);
     setInput("");
     try {
-      await askMutation.mutateAsync(trimmed);
+      await askMutation.mutateAsync({ message: trimmed, videoId: focusVideoId ?? null });
     } catch (err) {
       setInput(trimmed);
       setActionError(err instanceof Error ? err.message : "Could not send message.");
@@ -117,6 +182,8 @@ export function AskAiTab({
     setActionError(null);
     try {
       await clearMutation.mutateAsync();
+      setConfirmClear(false);
+      showToast("Conversation cleared.");
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not clear chat history.");
     }
@@ -129,22 +196,22 @@ export function AskAiTab({
           <div>
             <CardTitle className="flex items-center gap-2">
               <MessageSquare className="h-4 w-4 text-primary" />
-              Ask AI About This Course
+              {activeVideo ? `Ask AI · ${activeVideo.title}` : "Ask AI About This Course"}
             </CardTitle>
             <p className="mt-1 text-sm text-muted-foreground">
-              Answers are retrieved strictly from this course&apos;s transcripts and summaries with
-              source video citations.
+              Retrieves strictly from your extracted transcripts and summaries (English, Hindi &amp;
+              Hinglish supported).
             </p>
           </div>
           {messages && messages.length > 0 && (
             <Button
               variant="outline"
-              className="gap-1.5 text-xs"
+              size="sm"
               disabled={clearMutation.isPending}
-              onClick={handleClear}
+              onClick={() => setConfirmClear(true)}
             >
               <Trash2 className="h-3.5 w-3.5" />
-              {clearMutation.isPending ? "Clearing…" : "Clear history"}
+              New chat
             </Button>
           )}
         </CardHeader>
@@ -153,40 +220,42 @@ export function AskAiTab({
           {!hasContent && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
               <span>
-                Extract transcripts first so the assistant can search this course&apos;s material.
+                Extract transcripts first so the assistant can answer from your course material.
               </span>
-              <Button variant="outline" className="text-xs" onClick={onGoToTranscripts}>
-                Go to Transcripts
+              <Button variant="outline" size="sm" onClick={onGoToTranscripts}>
+                Go to Transcript
               </Button>
             </div>
           )}
 
           {isLoading ? (
-            <p className="text-sm text-muted-foreground">Loading conversation…</p>
+            <div className="flex flex-col gap-3">
+              <Skeleton className="h-12 w-2/3 self-end" />
+              <Skeleton className="h-24 w-3/4" />
+            </div>
           ) : error ? (
             <div role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
               <p>{error instanceof Error ? error.message : "Could not load chat history."}</p>
-              <Button variant="outline" className="mt-2" onClick={() => refetch()}>
+              <Button variant="outline" size="sm" className="mt-2" onClick={() => refetch()}>
                 Try again
               </Button>
             </div>
           ) : !messages || messages.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border p-6 text-center">
-              <p className="text-sm font-medium">Ask any question about &ldquo;{course.title}&rdquo;</p>
+              <p className="text-sm font-medium">
+                Ask any question about &ldquo;{activeVideo ? activeVideo.title : course.title}&rdquo;
+              </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                If a topic is not covered in the course videos, the assistant will tell you.
+                Answers cite source videos and timestamps. If something isn&apos;t covered, the
+                assistant will tell you.
               </p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
-                {[
-                  "What are the main concepts taught in this course?",
-                  "Summarize the key takeaways from the first video.",
-                  "Explain the most important topic in simple terms.",
-                ].map((sample) => (
+                {suggestions.map((sample) => (
                   <Button
                     key={sample}
                     type="button"
                     variant="outline"
-                    className="text-xs"
+                    size="sm"
                     disabled={askMutation.isPending}
                     onClick={() => sendQuestion(sample)}
                   >
@@ -196,17 +265,21 @@ export function AskAiTab({
               </div>
             </div>
           ) : (
-            <div className="flex max-h-[520px] flex-col gap-3 overflow-y-auto pr-1">
+            <div className="flex max-h-[520px] flex-col gap-3 overflow-y-auto rounded-xl border border-[#D7E6FA] bg-[#F3F8FF] p-4 dark:border-border dark:bg-surface-blue/60">
               {messages.map((msg) =>
                 msg.role === "user" ? (
                   <div
                     key={msg.id}
-                    className="self-end rounded-lg bg-primary px-4 py-2.5 text-sm text-primary-foreground sm:max-w-[80%]"
+                    className="self-end rounded-2xl rounded-tr-sm bg-[#2463A6] px-4 py-2.5 text-sm text-white shadow-sm sm:max-w-[80%] dark:bg-primary dark:text-primary-foreground"
                   >
                     {msg.content}
                   </div>
                 ) : (
-                  <AssistantBubble key={msg.id} msg={msg} />
+                  <AssistantBubble
+                    key={msg.id}
+                    msg={msg}
+                    onSeekTimestamp={onSeekTimestamp}
+                  />
                 ),
               )}
               {askMutation.isPending && (
@@ -226,7 +299,7 @@ export function AskAiTab({
           <form onSubmit={handleSubmit} className="flex gap-2">
             <Input
               type="text"
-              placeholder="Ask a question about this course…"
+              placeholder="Ask a question about this course (English, Hindi, or Hinglish)…"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               maxLength={2000}
@@ -234,7 +307,7 @@ export function AskAiTab({
             />
             <Button
               type="submit"
-              className="shrink-0 gap-1.5"
+              className="shrink-0"
               disabled={askMutation.isPending || input.trim() === ""}
             >
               <Send className="h-4 w-4" />
@@ -243,6 +316,17 @@ export function AskAiTab({
           </form>
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={confirmClear}
+        title="Start a new conversation?"
+        description="This clears the saved chat history for this course. Transcripts, summaries, flashcards, and quizzes are not affected."
+        confirmLabel="Clear chat"
+        destructive
+        pending={clearMutation.isPending}
+        onConfirm={handleClear}
+        onCancel={() => setConfirmClear(false)}
+      />
     </section>
   );
 }

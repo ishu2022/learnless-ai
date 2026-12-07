@@ -2,7 +2,7 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.dependencies import get_current_user
@@ -11,6 +11,7 @@ from app.models.user import User
 from app.schemas.summary import (
     CourseSummaryBatchResponse,
     SummaryGenerateRequest,
+    SummaryUpdateRequest,
     VideoSummaryRead,
 )
 from app.services import summary_service
@@ -55,3 +56,28 @@ async def generate_one_summary(
     return await summary_service.generate_video_summary(
         db, current_user, course_id, video_id, force=req.force
     )
+
+
+@router.patch("/videos/{video_id}/summary", response_model=VideoSummaryRead)
+async def update_video_summary(
+    course_id: uuid.UUID,
+    video_id: uuid.UUID,
+    payload: SummaryUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> VideoSummaryRead:
+    """Create or update structured notes or short summary for a video."""
+    return await summary_service.update_video_summary(
+        db, current_user, course_id, video_id, payload
+    )
+
+
+@router.delete("/videos/{video_id}/summary", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_video_summary(
+    course_id: uuid.UUID,
+    video_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> None:
+    """Delete saved summary/notes for a video."""
+    await summary_service.delete_video_summary(db, current_user, course_id, video_id)

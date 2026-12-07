@@ -17,6 +17,18 @@ export interface Video {
   next_retry_at: string | null;
   can_retry: boolean;
   retry_blocked_reason: string | null;
+  is_completed: boolean;
+  completed_at: string | null;
+}
+
+export interface YouTubePreview {
+  kind: "video" | "playlist";
+  youtube_id: string;
+  canonical_url: string;
+  title: string;
+  thumbnail_url: string | null;
+  duration_seconds: number | null;
+  video_count: number;
 }
 
 export interface Course {
@@ -28,6 +40,12 @@ export interface Course {
   status: string; // pending | processing | ready | partial | failed
   status_message: string | null;
   extraction_cooldown_until: string | null;
+  last_studied_at: string | null;
+  total_videos: number;
+  completed_videos: number;
+  ready_transcripts: number;
+  summarized_videos: number;
+  completion_percentage: number;
   created_at: string; // ISO date text
   updated_at: string;
 }
@@ -88,8 +106,11 @@ export interface ConceptItem {
 export interface VideoSummary {
   id: string;
   video_id: string;
+  course_id: string | null;
+  course_title: string | null;
   video_title: string | null;
   video_position: number | null;
+  youtube_video_id: string | null;
   short_summary: string;
   detailed_summary: string;
   key_points: string[];
@@ -121,6 +142,9 @@ export interface Flashcard {
   answer: string;
   topic: string | null;
   generation_mode: string;
+  confidence: "unreviewed" | "known" | "needs_review" | string;
+  review_count: number;
+  last_reviewed_at: string | null;
   created_at: string;
 }
 

@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -18,7 +19,14 @@ class FlashcardRead(BaseModel):
     answer: str
     topic: str | None
     generation_mode: str
+    confidence: str = "unreviewed"
+    review_count: int = 0
+    last_reviewed_at: datetime | None = None
     created_at: datetime
+
+
+class FlashcardReviewRequest(BaseModel):
+    confidence: Literal["known", "needs_review"]
 
 
 class FlashcardGenerateRequest(BaseModel):

@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ConceptItem(BaseModel):
@@ -16,8 +16,11 @@ class VideoSummaryRead(BaseModel):
 
     id: uuid.UUID
     video_id: uuid.UUID
+    course_id: uuid.UUID | None = None
+    course_title: str | None = None
     video_title: str | None = None
     video_position: int | None = None
+    youtube_video_id: str | None = None
     short_summary: str
     detailed_summary: str
     key_points: list[str]
@@ -31,6 +34,13 @@ class VideoSummaryRead(BaseModel):
 
 class SummaryGenerateRequest(BaseModel):
     force: bool = False
+
+
+class SummaryUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    short_summary: str | None = Field(default=None, min_length=1, max_length=4000)
+    structured_notes: str | None = Field(default=None, min_length=1, max_length=50000)
 
 
 class CourseSummaryBatchResponse(BaseModel):

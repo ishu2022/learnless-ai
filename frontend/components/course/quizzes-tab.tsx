@@ -6,7 +6,11 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { ProgressBar } from "@/components/ui/progress-bar";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/components/ui/toast";
 import {
   useGenerateQuiz,
   useQuizzesOverview,
@@ -18,17 +22,20 @@ const OPTION_LABELS = ["A", "B", "C", "D"];
 
 export function QuizzesTab({
   course,
+  defaultVideoId,
   onGoToTranscripts,
 }: {
   course: CourseDetail;
+  defaultVideoId?: string;
   onGoToTranscripts: () => void;
 }) {
+  const { showToast } = useToast();
   const { data: overview, isLoading, error, refetch } = useQuizzesOverview(course.id);
   const generateMutation = useGenerateQuiz(course.id);
   const submitMutation = useSubmitQuizAttempt(course.id);
 
   const [numQuestions, setNumQuestions] = useState(5);
-  const [selectedVideoId, setSelectedVideoId] = useState("all");
+  const [selectedVideoId, setSelectedVideoId] = useState(defaultVideoId ?? "all");
   const [customTitle, setCustomTitle] = useState("");
   const [activeQuizId, setActiveQuizId] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, number>>({});
@@ -62,6 +69,7 @@ export function QuizzesTab({
       setActiveQuizId(created.id);
       setAnswers({});
       setCustomTitle("");
+      showToast("Quiz generated from course content.");
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not generate quiz.");
     }
@@ -81,6 +89,7 @@ export function QuizzesTab({
         answers: payload,
       });
       setViewedAttempt(result);
+      showToast(`Quiz graded: ${result.score}/${result.total_questions} (${result.percentage}%).`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not submit quiz.");
     }
@@ -91,6 +100,11 @@ export function QuizzesTab({
     activeQuiz.questions.length > 0 &&
     activeQuiz.questions.every((q) => answers[q.id] !== undefined);
 
+  const answeredProgress =
+    activeQuiz && activeQuiz.questions.length > 0
+      ? (Object.keys(answers).length / activeQuiz.questions.length) * 100
+      : 0;
+
   return (
     <section className="flex flex-col gap-4">
       <Card>
@@ -100,7 +114,7 @@ export function QuizzesTab({
             Multiple-Choice Quizzes
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            Test your knowledge with 4-option quizzes generated only from course content.
+            Test your understanding with 4-option quizzes generated strictly from course content.
           </p>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
@@ -110,27 +124,29 @@ export function QuizzesTab({
               value={numQuestions}
               onChange={(e) => setNumQuestions(Number(e.target.value))}
               disabled={generateMutation.isPending}
-              className="rounded-md border border-border bg-background px-2.5 py-2 text-sm"
+              className="h-9 rounded-md border border-border bg-background px-2.5 text-sm"
             >
               <option value={3}>3 questions</option>
               <option value={5}>5 questions</option>
               <option value={10}>10 questions</option>
             </select>
 
-            <select
-              aria-label="Quiz video source"
-              value={selectedVideoId}
-              onChange={(e) => setSelectedVideoId(e.target.value)}
-              disabled={generateMutation.isPending || readyVideos.length === 0}
-              className="max-w-[200px] rounded-md border border-border bg-background px-2.5 py-2 text-sm"
-            >
-              <option value="all">All ready videos</option>
-              {readyVideos.map((v) => (
-                <option key={v.id} value={v.id}>
-                  #{v.position + 1} {v.title}
-                </option>
-              ))}
-            </select>
+            {!defaultVideoId && (
+              <select
+                aria-label="Quiz video source"
+                value={selectedVideoId}
+                onChange={(e) => setSelectedVideoId(e.target.value)}
+                disabled={generateMutation.isPending || readyVideos.length === 0}
+                className="h-9 max-w-[200px] rounded-md border border-border bg-background px-2.5 text-sm"
+              >
+                <option value="all">All ready videos</option>
+                {readyVideos.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    #{v.position + 1} {v.title}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <Input
               type="text"
@@ -159,29 +175,31 @@ export function QuizzesTab({
       </Card>
 
       {isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading quizzes…</p>
+        <Skeleton className="h-64 w-full" />
       ) : error ? (
         <div role="alert" className="rounded-md bg-destructive/10 p-4 text-sm text-destructive">
           <p>{error instanceof Error ? error.message : "Could not load quizzes."}</p>
-          <Button variant="outline" className="mt-2" onClick={() => refetch()}>
+          <Button variant="outline" size="sm" className="mt-2" onClick={() => refetch()}>
             Try again
           </Button>
         </div>
       ) : readyVideos.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-start gap-3 pt-5 text-sm text-muted-foreground">
-            <p>Extract at least one video transcript before generating a quiz.</p>
+        <EmptyState
+          icon={HelpCircle}
+          title="No transcripts ready yet"
+          description="Extract at least one usable video transcript before generating a quiz."
+          action={
             <Button variant="outline" onClick={onGoToTranscripts}>
-              Go to Transcripts
+              Go to Transcript
             </Button>
-          </CardContent>
-        </Card>
+          }
+        />
       ) : quizzes.length === 0 ? (
-        <Card>
-          <CardContent className="pt-5 text-sm text-muted-foreground">
-            No quizzes yet. Click <strong>Generate Quiz</strong> above to create your first quiz.
-          </CardContent>
-        </Card>
+        <EmptyState
+          icon={HelpCircle}
+          title="No quizzes yet"
+          description="Click Generate Quiz above to create a 4-option MCQ quiz from your course."
+        />
       ) : (
         <>
           {quizzes.length > 1 && (
@@ -189,8 +207,8 @@ export function QuizzesTab({
               {quizzes.map((q) => (
                 <Button
                   key={q.id}
-                  variant={q.id === activeQuiz?.id ? "primary" : "outline"}
-                  className="px-3 py-1.5 text-xs"
+                  size="sm"
+                  variant={q.id === activeQuiz?.id ? "blue" : "outline"}
                   onClick={() => {
                     setActiveQuizId(q.id);
                     setAnswers({});
@@ -218,24 +236,23 @@ export function QuizzesTab({
                 </div>
                 <Button
                   variant="outline"
-                  className="gap-1.5"
                   onClick={() => {
                     setViewedAttempt(null);
                     setAnswers({});
                   }}
                 >
                   <RotateCcw className="h-4 w-4" />
-                  Retake Quiz
+                  Retry Quiz
                 </Button>
               </CardHeader>
               <CardContent className="flex flex-col gap-4">
                 {viewedAttempt.feedback.map((item, idx) => (
                   <div
                     key={item.question_id}
-                    className="rounded-lg border border-border bg-muted/20 p-4"
+                    className="rounded-xl border border-border bg-white p-4 shadow-sm dark:bg-card"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <p className="font-medium">
+                      <p className="font-semibold text-brand-deep">
                         {idx + 1}. {item.question}
                       </p>
                       {item.is_correct ? (
@@ -251,13 +268,14 @@ export function QuizzesTab({
                       )}
                     </div>
 
-                    <ul className="mt-3 flex flex-col gap-1.5">
+                    <ul className="mt-3 flex flex-col gap-2">
                       {item.options.map((opt, optIdx) => {
                         const isCorrectOpt = optIdx === item.correct_option_index;
                         const isSelected = optIdx === item.selected_index;
-                        let style = "border-border bg-background";
+                        let style = "border-border bg-[#F3F8FF]/50 dark:bg-surface-blue/40";
                         if (isCorrectOpt) {
-                          style = "border-success bg-success/10 text-success font-medium";
+                          style =
+                            "border-[#2B9A6E] bg-[#DDF4EC] text-[#145C40] font-semibold dark:bg-mint dark:text-[#84E7C1]";
                         } else if (isSelected && !isCorrectOpt) {
                           style = "border-destructive bg-destructive/10 text-destructive";
                         }
@@ -290,14 +308,19 @@ export function QuizzesTab({
                       {Object.keys(answers).length} of {activeQuiz.questions.length} answered
                     </p>
                   </div>
-                  <Badge variant={activeQuiz.generation_mode === "demo" ? "muted" : "success"}>
+                  <Badge variant={activeQuiz.generation_mode === "demo" ? "warning" : "success"}>
                     {activeQuiz.generation_mode === "demo" ? "Demo Mode" : "AI Generated"}
                   </Badge>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-5">
+                  <ProgressBar value={answeredProgress} />
+
                   {activeQuiz.questions.map((q, qIdx) => (
-                    <div key={q.id} className="rounded-lg border border-border p-4">
-                      <p className="font-medium">
+                    <div
+                      key={q.id}
+                      className="rounded-xl border border-border bg-white p-4 shadow-sm dark:bg-card"
+                    >
+                      <p className="font-semibold text-brand-deep">
                         {qIdx + 1}. {q.question}
                       </p>
                       {q.video_title && (
@@ -311,10 +334,10 @@ export function QuizzesTab({
                           return (
                             <label
                               key={optIdx}
-                              className={`flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2.5 text-sm transition-colors ${
+                              className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3.5 py-2.5 text-sm transition-colors ${
                                 selected
-                                  ? "border-primary bg-primary/10 font-medium"
-                                  : "border-border hover:bg-muted"
+                                  ? "border-[#2463A6] bg-[#EAF3FF] font-semibold text-[#174A83] dark:border-primary dark:bg-accent dark:text-accent-foreground"
+                                  : "border-border bg-white hover:bg-[#F3F8FF] dark:bg-card dark:hover:bg-muted"
                               }`}
                             >
                               <input
@@ -377,7 +400,7 @@ export function QuizzesTab({
                         </Badge>
                         <Button
                           variant="outline"
-                          className="px-2.5 py-1 text-xs"
+                          size="sm"
                           onClick={() => setViewedAttempt(att)}
                         >
                           Review

@@ -2,6 +2,20 @@
 .env
 .env.*
 !.env.example
+.env.backup*
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local databases and database dumps
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.sql.gz
 
 # Python
 __pycache__/
@@ -18,6 +32,7 @@ htmlcov/
 node_modules/
 .next/
 out/
+dist/
 *.tsbuildinfo
 next-env.d.ts
 
@@ -29,3 +44,4 @@ Thumbs.db
 
 # Logs
 *.log
+logs/

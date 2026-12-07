@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.course import VideoRead
 
@@ -52,3 +52,10 @@ class VideoTranscriptRetryResponse(BaseModel):
     video: VideoRead
     transcript: TranscriptRead | None
     extraction_cooldown_until: datetime | None = None
+
+
+class ManualTranscriptRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    full_text: str = Field(min_length=30, max_length=250000)
+    language: str = Field(default="en", max_length=32)

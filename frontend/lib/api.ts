@@ -1,4 +1,5 @@
 import { API_V1 } from "@/lib/config";
+import type { AnalyticsOverview } from "@/types/analytics";
 import type {
   AccessTokenResponse,
   AuthResponse,
@@ -19,8 +20,10 @@ import type {
   QuizAttempt,
   QuizzesOverview,
   Transcript,
+  Video,
   VideoSummary,
   VideoTranscriptRetryResponse,
+  YouTubePreview,
 } from "@/types/course";
 import type { ReadinessResponse } from "@/types/health";
 
@@ -56,7 +59,7 @@ export class ApiError extends Error {
 }
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   accessToken?: string;
 }
@@ -129,7 +132,72 @@ export function fetchCurrentUser(accessToken: string): Promise<User> {
   return request<User>("/auth/me", { accessToken });
 }
 
-// ---- Courses (every call needs the signed-in user's access token) ----
+export function updateProfile(accessToken: string, fullName: string): Promise<User> {
+  return request<User>("/auth/me", {
+    method: "PATCH",
+    body: { full_name: fullName },
+    accessToken,
+  });
+}
+
+export function changePassword(
+  accessToken: string,
+  payload: { current_password: string; new_password: string },
+): Promise<void> {
+  return request<void>("/auth/change-password", {
+    method: "POST",
+    body: payload,
+    accessToken,
+  });
+}
+
+// ---- Courses & Single-Video Import ----
+
+export function previewYouTube(accessToken: string, url: string): Promise<YouTubePreview> {
+  return request<YouTubePreview>("/courses/preview-youtube", {
+    method: "POST",
+    body: { url },
+    accessToken,
+  });
+}
+
+export function importSingleVideo(
+  accessToken: string,
+  videoUrl: string,
+  title?: string,
+): Promise<CourseDetail> {
+  return request<CourseDetail>("/courses/import-video", {
+    method: "POST",
+    body: { video_url: videoUrl, title: title || null },
+    accessToken,
+  });
+}
+
+export function addVideoToCourse(
+  accessToken: string,
+  courseId: string,
+  videoUrl: string,
+  title?: string,
+): Promise<Video> {
+  return request<Video>(`/courses/${courseId}/videos`, {
+    method: "POST",
+    body: { video_url: videoUrl, title: title || null },
+    accessToken,
+  });
+}
+
+export function updateVideoProgress(
+  accessToken: string,
+  courseId: string,
+  videoId: string,
+  isCompleted: boolean,
+): Promise<Video> {
+  return request<Video>(`/courses/${courseId}/videos/${videoId}/progress`, {
+    method: "PATCH",
+    body: { is_completed: isCompleted },
+    accessToken,
+  });
+}
 
 // Saves a playlist as a course. The backend asks YouTube, so this can take a moment.
 export function createCourse(accessToken: string, playlistUrl: string): Promise<CourseDetail> {
@@ -201,6 +269,23 @@ export function retryVideoTranscript(
   );
 }
 
+export function saveManualTranscript(
+  accessToken: string,
+  courseId: string,
+  videoId: string,
+  fullText: string,
+  language = "en",
+): Promise<VideoTranscriptRetryResponse> {
+  return request<VideoTranscriptRetryResponse>(
+    `/courses/${courseId}/videos/${videoId}/transcript`,
+    {
+      method: "PUT",
+      body: { full_text: fullText, language },
+      accessToken,
+    },
+  );
+}
+
 // ---- Phase 5: Summaries ----
 
 export function listCourseSummaries(
@@ -235,6 +320,34 @@ export function generateVideoSummary(
   });
 }
 
+export function updateVideoSummary(
+  accessToken: string,
+  courseId: string,
+  videoId: string,
+  payload: { short_summary?: string; structured_notes?: string },
+): Promise<VideoSummary> {
+  return request<VideoSummary>(`/courses/${courseId}/videos/${videoId}/summary`, {
+    method: "PATCH",
+    body: payload,
+    accessToken,
+  });
+}
+
+export function deleteVideoSummary(
+  accessToken: string,
+  courseId: string,
+  videoId: string,
+): Promise<void> {
+  return request<void>(`/courses/${courseId}/videos/${videoId}/summary`, {
+    method: "DELETE",
+    accessToken,
+  });
+}
+
+export function listMyNotes(accessToken: string): Promise<VideoSummary[]> {
+  return request<VideoSummary[]>("/notes", { accessToken });
+}
+
 // ---- Phase 6: Flashcards & Quizzes ----
 
 export function listFlashcards(accessToken: string, courseId: string): Promise<Flashcard[]> {
@@ -249,6 +362,19 @@ export function generateFlashcards(
   return request<Flashcard[]>(`/courses/${courseId}/flashcards/generate`, {
     method: "POST",
     body: options,
+    accessToken,
+  });
+}
+
+export function reviewFlashcard(
+  accessToken: string,
+  courseId: string,
+  flashcardId: string,
+  confidence: "known" | "needs_review",
+): Promise<Flashcard> {
+  return request<Flashcard>(`/courses/${courseId}/flashcards/${flashcardId}/review`, {
+    method: "PATCH",
+    body: { confidence },
     accessToken,
   });
 }
@@ -295,14 +421,21 @@ export function askCourseAssistant(
   accessToken: string,
   courseId: string,
   message: string,
+  videoId?: string | null,
 ): Promise<ChatAskResponse> {
   return request<ChatAskResponse>(`/courses/${courseId}/chat`, {
     method: "POST",
-    body: { message },
+    body: { message, video_id: videoId ?? null },
     accessToken,
   });
 }
 
 export function clearChatHistory(accessToken: string, courseId: string): Promise<void> {
   return request<void>(`/courses/${courseId}/chat`, { method: "DELETE", accessToken });
+}
+
+// ---- Phase 8: Progress & Analytics ----
+
+export function fetchAnalyticsOverview(accessToken: string): Promise<AnalyticsOverview> {
+  return request<AnalyticsOverview>("/analytics/overview", { accessToken });
 }
