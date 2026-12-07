@@ -13,12 +13,12 @@ from sqlalchemy import text  # noqa: E402
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # noqa: E402
 from sqlalchemy.pool import NullPool  # noqa: E402
 
+import app.models  # noqa: E402,F401
 from app.core.config import get_settings  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.db.session import get_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models.refresh_token import RefreshToken  # noqa: E402,F401
-from app.models.user import User  # noqa: E402,F401
+from app.services import transcript_service  # noqa: E402
 
 # Auth tests ONLY ever talk to this database, never to the dev database.
 TEST_DB_NAME = "learnless_test"
@@ -27,6 +27,13 @@ _TRUNCATE_SQL = "TRUNCATE TABLE refresh_tokens, users RESTART IDENTITY CASCADE"
 
 async def _fake_db():
     yield None
+
+
+@pytest.fixture(autouse=True)
+async def _reset_transcript_state():
+    await transcript_service.reset_runtime_state()
+    yield
+    await transcript_service.reset_runtime_state()
 
 
 @pytest.fixture
@@ -44,6 +51,57 @@ async def db_engine():
     engine = create_async_engine(url, poolclass=NullPool)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(
+            text("ALTER TABLE videos ADD COLUMN IF NOT EXISTS transcript_error TEXT")
+        )
+        await conn.execute(
+            text("ALTER TABLE videos ADD COLUMN IF NOT EXISTS last_error_code VARCHAR(64)")
+        )
+        await conn.execute(
+            text("ALTER TABLE videos ADD COLUMN IF NOT EXISTS debug_error TEXT")
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE videos ADD COLUMN IF NOT EXISTS "
+                "retry_count INTEGER NOT NULL DEFAULT 0"
+            )
+        )
+        await conn.execute(
+            text("ALTER TABLE videos ADD COLUMN IF NOT EXISTS next_retry_at TIMESTAMPTZ")
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE courses ADD COLUMN IF NOT EXISTS "
+                "extraction_cooldown_until TIMESTAMPTZ"
+            )
+        )
+        await conn.execute(
+            text("ALTER TABLE courses ADD COLUMN IF NOT EXISTS last_studied_at TIMESTAMPTZ")
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE videos ADD COLUMN IF NOT EXISTS "
+                "is_completed BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        )
+        await conn.execute(
+            text("ALTER TABLE videos ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ")
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE flashcards ADD COLUMN IF NOT EXISTS "
+                "confidence VARCHAR(24) NOT NULL DEFAULT 'unreviewed'"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE flashcards ADD COLUMN IF NOT EXISTS "
+                "review_count INTEGER NOT NULL DEFAULT 0"
+            )
+        )
+        await conn.execute(
+            text("ALTER TABLE flashcards ADD COLUMN IF NOT EXISTS last_reviewed_at TIMESTAMPTZ")
+        )
         await conn.execute(text(_TRUNCATE_SQL))
     yield engine
     async with engine.begin() as conn:

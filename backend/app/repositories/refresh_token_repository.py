@@ -1,7 +1,7 @@
 """Database access for the RefreshToken table."""
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,7 +39,7 @@ async def get_valid_refresh_token(db: AsyncSession, token_hash: str) -> RefreshT
         return None
     if token.revoked_at is not None:
         return None
-    if token.expires_at < datetime.now(timezone.utc):
+    if token.expires_at < datetime.now(UTC):
         return None
 
     return token
@@ -47,5 +47,5 @@ async def get_valid_refresh_token(db: AsyncSession, token_hash: str) -> RefreshT
 
 async def revoke_refresh_token(db: AsyncSession, token: RefreshToken) -> None:
     """Mark a refresh token as revoked (used on logout)."""
-    token.revoked_at = datetime.now(timezone.utc)
+    token.revoked_at = datetime.now(UTC)
     await db.flush()

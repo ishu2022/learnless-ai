@@ -19,17 +19,17 @@ from app.schemas.course import (
     CourseDetailRead,
     CourseRead,
     CourseRenameRequest,
-    VideoRead,
 )
-from app.services import course_service
+from app.services import course_service, transcript_service
 
 router = APIRouter(prefix="/courses", tags=["courses"])
 
 
-def _detail(course: Course, videos: list[Video]) -> CourseDetailRead:
+async def _detail(db: AsyncSession, course: Course, videos: list[Video]) -> CourseDetailRead:
+    video_reads = await transcript_service.build_video_reads(db, course.id, videos)
     return CourseDetailRead(
         **CourseRead.model_validate(course).model_dump(),
-        videos=[VideoRead.model_validate(v) for v in videos],
+        videos=video_reads,
     )
 
 
@@ -41,7 +41,7 @@ async def create_course(
 ) -> CourseDetailRead:
     """Save a YouTube playlist as a course and return it with its videos."""
     course, videos = await course_service.create_course(db, current_user, payload)
-    return _detail(course, videos)
+    return await _detail(db, course, videos)
 
 
 @router.get("", response_model=list[CourseRead])
@@ -62,7 +62,7 @@ async def read_course(
 ) -> CourseDetailRead:
     """One course with its videos in playlist order."""
     course, videos = await course_service.get_course_detail(db, current_user, course_id)
-    return _detail(course, videos)
+    return await _detail(db, course, videos)
 
 
 @router.patch("/{course_id}", response_model=CourseRead)

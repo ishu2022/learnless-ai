@@ -1,6 +1,6 @@
 """Business logic for authentication: registration, login, refresh, logout."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,7 +28,7 @@ async def _issue_refresh_token(db: AsyncSession, user_id) -> str:
     Only the hash is ever stored (see core/security.py)."""
     settings = get_settings()
     raw_token = generate_refresh_token()
-    expires_at = datetime.now(timezone.utc) + timedelta(
+    expires_at = datetime.now(UTC) + timedelta(
         days=settings.refresh_token_expire_days
     )
     await create_refresh_token(

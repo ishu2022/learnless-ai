@@ -44,6 +44,25 @@ class Settings(BaseSettings):
     # saving a playlist returns a clear "service unavailable" error until it is set.
     youtube_api_key: str = ""
 
+    # Transcript extraction pacing, retry, backoff, and cooldown (Phase 4)
+    transcript_concurrency: int = 1
+    transcript_request_delay_seconds: float = 1.5
+    transcript_transient_retries: int = 2
+    transcript_backoff_base_seconds: float = 1.5
+    transcript_backoff_max_seconds: float = 15.0
+    transcript_max_retries: int = 5
+    transcript_video_retry_cooldown_seconds: int = 30
+    transcript_rate_limit_cooldown_seconds: int = 120
+    transcript_course_cooldown_seconds: int = 15
+
+    # LLM API configuration for Phases 5-7 (optional; clearly labelled demo fallback if unset)
+    llm_provider: str = "auto"  # auto | openai | gemini | none
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = "gpt-4o-mini"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.0-flash"
+
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.backend_cors_origins.split(",") if o.strip()]

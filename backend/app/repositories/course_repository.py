@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.youtube import PlaylistVideo
 from app.models.course import Course
+from app.models.summary import VideoSummary
+from app.models.transcript import Transcript
 from app.models.video import Video
 
 
@@ -55,6 +57,33 @@ async def list_videos_for_course(db: AsyncSession, course_id: uuid.UUID) -> list
         select(Video).where(Video.course_id == course_id).order_by(Video.position)
     )
     return list(result.scalars().all())
+
+
+async def get_video_for_course(
+    db: AsyncSession, *, course_id: uuid.UUID, video_id: uuid.UUID
+) -> Video | None:
+    """Find a video belonging to the given course."""
+    result = await db.execute(
+        select(Video).where(Video.id == video_id, Video.course_id == course_id)
+    )
+    return result.scalar_one_or_none()
+
+
+async def list_video_content_flags(
+    db: AsyncSession, course_id: uuid.UUID
+) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+    """Return (video_ids_with_transcript, video_ids_with_summary) for a course."""
+    t_rows = await db.execute(
+        select(Transcript.video_id)
+        .join(Video, Video.id == Transcript.video_id)
+        .where(Video.course_id == course_id)
+    )
+    s_rows = await db.execute(
+        select(VideoSummary.video_id)
+        .join(Video, Video.id == VideoSummary.video_id)
+        .where(Video.course_id == course_id)
+    )
+    return set(t_rows.scalars().all()), set(s_rows.scalars().all())
 
 
 async def create_course(

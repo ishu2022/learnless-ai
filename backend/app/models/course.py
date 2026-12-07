@@ -2,18 +2,23 @@
 
 import enum
 import uuid
+from datetime import datetime
 
-from sqlalchemy import ForeignKey, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 
-class CourseStatus(str, enum.Enum):
-    """Where a course is in processing. Later phases add more values."""
+class CourseStatus(enum.StrEnum):
+    """Where a course is in processing across Phases 3-7."""
 
     PENDING = "pending"
+    PROCESSING = "processing"
+    READY = "ready"
+    PARTIAL = "partial"
+    FAILED = "failed"
 
 
 class Course(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -39,3 +44,9 @@ class Course(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     status_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    extraction_cooldown_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_studied_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )

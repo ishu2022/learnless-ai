@@ -30,6 +30,15 @@ class VideoRead(BaseModel):
     duration_seconds: int | None
     thumbnail_url: str | None
     status: str
+    transcript_error: str | None = None
+    last_error_code: str | None = None
+    has_transcript: bool = False
+    has_summary: bool = False
+    retry_count: int = 0
+    max_retries: int = 5
+    next_retry_at: datetime | None = None
+    can_retry: bool = False
+    retry_blocked_reason: str | None = None
 
 
 class CourseRead(BaseModel):
@@ -42,6 +51,7 @@ class CourseRead(BaseModel):
     thumbnail_url: str | None
     status: str
     status_message: str | None
+    extraction_cooldown_until: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

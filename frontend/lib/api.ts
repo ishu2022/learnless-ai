@@ -6,7 +6,22 @@ import type {
   RegisterPayload,
   User,
 } from "@/types/auth";
-import type { Course, CourseDetail } from "@/types/course";
+import type {
+  ChatAskResponse,
+  ChatMessage,
+  Course,
+  CourseDetail,
+  CourseSummaryBatchResponse,
+  CourseTranscriptResult,
+  Flashcard,
+  Quiz,
+  QuizAnswerSubmission,
+  QuizAttempt,
+  QuizzesOverview,
+  Transcript,
+  VideoSummary,
+  VideoTranscriptRetryResponse,
+} from "@/types/course";
 import type { ReadinessResponse } from "@/types/health";
 
 /**
@@ -149,4 +164,145 @@ export function renameCourse(
 
 export function deleteCourse(accessToken: string, courseId: string): Promise<void> {
   return request<void>(`/courses/${courseId}`, { method: "DELETE", accessToken });
+}
+
+// ---- Phase 4: Transcripts ----
+
+export function extractCourseTranscripts(
+  accessToken: string,
+  courseId: string,
+  force = false,
+): Promise<CourseTranscriptResult> {
+  return request<CourseTranscriptResult>(`/courses/${courseId}/transcripts/extract`, {
+    method: "POST",
+    body: { force },
+    accessToken,
+  });
+}
+
+export function fetchVideoTranscript(
+  accessToken: string,
+  courseId: string,
+  videoId: string,
+): Promise<Transcript> {
+  return request<Transcript>(`/courses/${courseId}/videos/${videoId}/transcript`, {
+    accessToken,
+  });
+}
+
+export function retryVideoTranscript(
+  accessToken: string,
+  courseId: string,
+  videoId: string,
+): Promise<VideoTranscriptRetryResponse> {
+  return request<VideoTranscriptRetryResponse>(
+    `/courses/${courseId}/videos/${videoId}/transcript/retry`,
+    { method: "POST", accessToken },
+  );
+}
+
+// ---- Phase 5: Summaries ----
+
+export function listCourseSummaries(
+  accessToken: string,
+  courseId: string,
+): Promise<VideoSummary[]> {
+  return request<VideoSummary[]>(`/courses/${courseId}/summaries`, { accessToken });
+}
+
+export function generateCourseSummaries(
+  accessToken: string,
+  courseId: string,
+  force = false,
+): Promise<CourseSummaryBatchResponse> {
+  return request<CourseSummaryBatchResponse>(`/courses/${courseId}/summaries/generate`, {
+    method: "POST",
+    body: { force },
+    accessToken,
+  });
+}
+
+export function generateVideoSummary(
+  accessToken: string,
+  courseId: string,
+  videoId: string,
+  force = false,
+): Promise<VideoSummary> {
+  return request<VideoSummary>(`/courses/${courseId}/videos/${videoId}/summary`, {
+    method: "POST",
+    body: { force },
+    accessToken,
+  });
+}
+
+// ---- Phase 6: Flashcards & Quizzes ----
+
+export function listFlashcards(accessToken: string, courseId: string): Promise<Flashcard[]> {
+  return request<Flashcard[]>(`/courses/${courseId}/flashcards`, { accessToken });
+}
+
+export function generateFlashcards(
+  accessToken: string,
+  courseId: string,
+  options: { count?: number; video_id?: string | null; replace?: boolean } = {},
+): Promise<Flashcard[]> {
+  return request<Flashcard[]>(`/courses/${courseId}/flashcards/generate`, {
+    method: "POST",
+    body: options,
+    accessToken,
+  });
+}
+
+export function listQuizzesOverview(
+  accessToken: string,
+  courseId: string,
+): Promise<QuizzesOverview> {
+  return request<QuizzesOverview>(`/courses/${courseId}/quizzes`, { accessToken });
+}
+
+export function generateQuiz(
+  accessToken: string,
+  courseId: string,
+  options: { num_questions?: number; video_id?: string | null; title?: string | null } = {},
+): Promise<Quiz> {
+  return request<Quiz>(`/courses/${courseId}/quizzes/generate`, {
+    method: "POST",
+    body: options,
+    accessToken,
+  });
+}
+
+export function submitQuizAttempt(
+  accessToken: string,
+  courseId: string,
+  quizId: string,
+  answers: QuizAnswerSubmission[],
+): Promise<QuizAttempt> {
+  return request<QuizAttempt>(`/courses/${courseId}/quizzes/${quizId}/attempts`, {
+    method: "POST",
+    body: { answers },
+    accessToken,
+  });
+}
+
+// ---- Phase 7: AI Course Assistant ----
+
+export function listChatHistory(accessToken: string, courseId: string): Promise<ChatMessage[]> {
+  return request<ChatMessage[]>(`/courses/${courseId}/chat`, { accessToken });
+}
+
+export function askCourseAssistant(
+  accessToken: string,
+  courseId: string,
+  message: string,
+): Promise<ChatAskResponse> {
+  return request<ChatAskResponse>(`/courses/${courseId}/chat`, {
+    method: "POST",
+    body: { message },
+    accessToken,
+  });
+}
+
+export function clearChatHistory(accessToken: string, courseId: string): Promise<void> {
+  return request<void>(`/courses/${courseId}/chat`, { method: "DELETE", accessToken });
 }

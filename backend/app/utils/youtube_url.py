@@ -82,3 +82,78 @@ def parse_playlist_url(raw_url: str) -> ParsedPlaylist:
         playlist_id=playlist_id,
         playlist_url=f"https://www.youtube.com/playlist?list={playlist_id}",
     )
+
+
+_VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+class VideoURLError(ValueError):
+    """Raised when a URL is not a usable single YouTube video link."""
+
+
+@dataclass(frozen=True)
+class ParsedVideo:
+    video_id: str
+    video_url: str
+
+
+def parse_video_url(raw_url: str) -> ParsedVideo:
+    """Extract the 11-character YouTube video ID from watch, youtu.be, shorts, or embed URLs."""
+    url = (raw_url or "").strip()
+    if not url:
+        raise VideoURLError("Please paste a YouTube video link.")
+
+    if "://" not in url:
+        url = "https://" + url
+
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+    except ValueError:
+        raise VideoURLError("That doesn't look like a valid link.") from None
+
+    if parsed.scheme not in ("http", "https"):
+        raise VideoURLError("That doesn't look like a valid link.")
+
+    if host not in _YOUTUBE_HOSTS and host != _SHORT_HOST:
+        raise VideoURLError("That is not a YouTube link. Please paste a YouTube video link.")
+
+    video_id = ""
+    path = parsed.path.rstrip("/")
+    if host == _SHORT_HOST:
+        video_id = path.lstrip("/").split("/")[0] if path else ""
+    elif path == "/watch":
+        v_vals = parse_qs(parsed.query).get("v", [])
+        video_id = v_vals[0].strip() if v_vals else ""
+    else:
+        for prefix in ("/shorts/", "/embed/", "/live/"):
+            if path.startswith(prefix):
+                video_id = path[len(prefix) :].split("/")[0]
+                break
+
+    if not video_id or not _VIDEO_ID_PATTERN.match(video_id):
+        raise VideoURLError(
+            "Could not find a valid YouTube video ID in this link. "
+            "Try a youtube.com/watch?v=... or youtu.be/... URL."
+        )
+
+    return ParsedVideo(
+        video_id=video_id,
+        video_url=f"https://www.youtube.com/watch?v={video_id}",
+    )
+
+
+def detect_youtube_url_kind(raw_url: str) -> str:
+    """Return 'playlist' if the URL explicitly points to a non-Mix playlist, else 'video'."""
+    url = (raw_url or "").strip()
+    if "://" not in url:
+        url = "https://" + url
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return "video"
+    qs = parse_qs(parsed.query)
+    list_id = (qs.get("list") or [""])[0].strip()
+    if parsed.path.rstrip("/") == "/playlist" or (list_id and not list_id.startswith("RD")):
+        return "playlist"
+    return "video"

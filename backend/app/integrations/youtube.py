@@ -39,6 +39,10 @@ class PlaylistNotAvailableError(YouTubeError):
     """Playlist is private, deleted or does not exist."""
 
 
+class VideoNotAvailableError(YouTubeError):
+    """Single video is private, deleted or does not exist."""
+
+
 class PlaylistTooLargeError(YouTubeError):
     def __init__(self, total: int, maximum: int):
         super().__init__(f"Playlist has {total} videos; the limit is {maximum}.")
@@ -199,3 +203,41 @@ async def fetch_playlist(
         return await _fetch(client, playlist_id, api_key, max_videos)
     async with httpx.AsyncClient(timeout=TIMEOUT) as own_client:
         return await _fetch(own_client, playlist_id, api_key, max_videos)
+
+
+async def _fetch_video(
+    client: httpx.AsyncClient, video_id: str, api_key: str
+) -> PlaylistVideo:
+    data = await _get(
+        client, "videos", {"part": "snippet,contentDetails", "id": video_id}, api_key
+    )
+    items = data.get("items") or []
+    if not items:
+        raise VideoNotAvailableError("This video is private, deleted, or does not exist.")
+    item = items[0]
+    snippet = item.get("snippet") or {}
+    content = item.get("contentDetails") or {}
+    return PlaylistVideo(
+        position=0,
+        youtube_video_id=video_id,
+        title=(snippet.get("title") or "Untitled video")[:255],
+        thumbnail_url=_pick_thumbnail(snippet.get("thumbnails")),
+        duration_seconds=parse_duration(content.get("duration")),
+    )
+
+
+async def fetch_single_video(
+    video_id: str,
+    *,
+    client: httpx.AsyncClient | None = None,
+) -> PlaylistVideo:
+    """Fetch a single YouTube video's title, thumbnail, and duration."""
+    api_key = get_settings().youtube_api_key
+    if not api_key:
+        logger.error("YOUTUBE_API_KEY is not set; cannot fetch video metadata")
+        raise YouTubeUnavailableError("YouTube is unavailable right now. Please try again later.")
+
+    if client is not None:
+        return await _fetch_video(client, video_id, api_key)
+    async with httpx.AsyncClient(timeout=TIMEOUT) as own_client:
+        return await _fetch_video(own_client, video_id, api_key)
